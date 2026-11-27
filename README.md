@@ -355,6 +355,8 @@ the first admin exist?
      can't be promoted, so an unapproved landlord can't skip the queue. A student who is in an active
      roommate group (as owner or member) can't be promoted either (`409 IN_ROOMMATE_GROUP`): admins get 403
      on group actions, so they could never leave or hand off the group. They leave it first, then get promoted.
+     Pending invitations don't block promotion: they are cancelled in the same transaction, with a line in
+     each group's history, so the inviting group can still become ready.
    - Each decision is one transaction: an `UPDATE … WHERE status = 'PENDING'` (or `role`/`status` for
      promotion) plus an `account_events` audit row. If two admins decide the same landlord at once, the
      second update matches no rows and gets `409 NOT_PENDING`, so only one decision is ever recorded.
@@ -888,6 +890,8 @@ browser with its own cookies.
 | 142 | Mark one read (form, API, twice), then mark all                                                               | A, B, L          | only my own change; marking twice keeps the first read time                                                                         | ✅ pass (automated)         |
 | 143 | Mark someone else's notification read; a missing id                                                           | A, Lia           | 404; theirs stays unread                                                                                                            | ✅ pass (automated)         |
 | 144 | Bad id, no CSRF token, logged out (anonymous); an admin's page                                                | A, L, admin      | 400 / 403 / redirect to login; the admin's page is empty                                                                            | ✅ pass (automated)         |
+| 145 | Student promoted after the role check but before the group service locks their row (accept, create group)     | A, B, admin      | 403; no membership; invite still pending                                                                                            | ✅ pass (automated)         |
+| 146 | Promote a student with pending invites from two groups                                                        | A, C, B, admin   | ADMIN; both invites CANCELLED; both groups ready; history line names the reason                                                     | ✅ pass (automated)         |
 
 Latest run (local, 2026-11-26): **305 tests, 15 files, all passing.**
 
