@@ -825,7 +825,7 @@ browser with its own cookies.
 | 122 | Insert an OFFERED application without a deadline straight into the database                                   | unit test        | database refuses it (CHECK constraint)                                                                                              | ✅ pass (automated)         |
 | 123 | Group X's offer passes its deadline unread; the landlord offers the same unit to group Y                      | L, A, C          | Y's offer works; X becomes `EXPIRED` with exactly one `SYSTEM` event                                                                | ✅ pass (automated)         |
 
-Latest run (local, 2026-11-28): **276 tests, 14 files, all passing.**
+Latest run (local, 2026-11-28): **277 tests, 14 files, all passing.**
 
 ## Security review
 

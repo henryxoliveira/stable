@@ -303,6 +303,18 @@ describe('offers', () => {
     expect((await act(lou, second, 'offer', { offerDays: 2 })).status).toBe(200);
   });
 
+  it('rescinding an offer clears its deadline', async () => {
+    const { amy, lou, appId } = await offeredWorld();
+    const before = await amy.get(`/api/applications/${appId}`);
+    expect(before.body.application.offerExpiresAt).not.toBeNull();
+
+    expect((await act(lou, appId, 'rescind')).status).toBe(200);
+    const after = await amy.get(`/api/applications/${appId}`);
+    expect(after.status).toBe(200);
+    expect(after.body.application.status).toBe('UNDER_REVIEW');
+    expect(after.body.application.offerExpiresAt).toBeNull();
+  });
+
   it("another group's expired-but-unread offer doesn't block offering the unit to someone else", async () => {
     // Group X (Hilltop) gets an offer; group Y (Second) applies and is under review.
     const { lou, unit, appId: xId } = await offeredWorld();

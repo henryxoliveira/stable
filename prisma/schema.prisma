@@ -342,7 +342,7 @@ model Application {
   status         ApplicationStatus @default(SUBMITTED)
   /// Accepted members when the group applied (the size that was checked against the unit).
   groupSize      Int               @map("group_size")
-  /// Set by "make offer"; kept afterwards so the history still shows the deadline.
+  /// Set by "make offer"; cleared by "rescind offer". Kept after expired, declined, or accepted.
   offerExpiresAt DateTime?         @map("offer_expires_at")
   createdAt      DateTime          @default(now()) @map("created_at")
   updatedAt      DateTime          @updatedAt @map("updated_at")
