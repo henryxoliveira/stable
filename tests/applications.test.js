@@ -221,6 +221,18 @@ describe('offers', () => {
     expect((await act(lou, second, 'offer', { offerDays: 2 })).status).toBe(200);
   });
 
+  it('rescinding an offer clears its deadline', async () => {
+    const { amy, lou, appId } = await offeredWorld();
+    const before = await amy.get(`/api/applications/${appId}`);
+    expect(before.body.application.offerExpiresAt).not.toBeNull();
+
+    expect((await act(lou, appId, 'rescind')).status).toBe(200);
+    const after = await amy.get(`/api/applications/${appId}`);
+    expect(after.status).toBe(200);
+    expect(after.body.application.status).toBe('UNDER_REVIEW');
+    expect(after.body.application.offerExpiresAt).toBeNull();
+  });
+
   it("another group's expired-but-unread offer doesn't block offering the unit to someone else", async () => {
     // Group X (Hilltop) gets an offer; group Y (Second) applies and is under review.
     const { lou, unit, appId: xId } = await offeredWorld();
@@ -496,13 +508,26 @@ describe('apply page, term labels, and history (UI)', () => {
   });
 
   it('the latest "Offer made" history line shows its deadline', async () => {
-    const { amy, lou, appId } = await offeredWorld();
+    const { amy, lou, appId, unit } = await offeredWorld();
+    const unitId = unit.id;
     const first = (await prisma.application.findUnique({ where: { id: appId } })).offerExpiresAt;
     const page = (await amy.get(`/applications/${appId}`)).text;
     expect(page).toContain(`Under review → Offer made (open until ${formatPacific(first)})`);
 
-    // Rescind and offer again: only the latest offer line carries a deadline (the new one).
-    await act(lou, appId, 'rescind');
+    // Rescinded and not offered again: the deadline is cleared, and both the student's page
+    // and the landlord's list still render, with no deadline and no "Invalid Date".
+    expect((await act(lou, appId, 'rescind')).status).toBe(200);
+    for (const [who, path] of [
+      [amy, `/applications/${appId}`],
+      [lou, `/units/${unitId}/applications`],
+    ]) {
+      const res = await who.get(path);
+      expect(res.status, path).toBe(200);
+      expect(res.text, path).not.toContain('Invalid Date');
+      expect(res.text, path).not.toContain('open until');
+    }
+
+    // Offer again: only the latest offer line carries a deadline (the new one).
     await act(lou, appId, 'offer', { offerDays: 5 });
     const second = (await prisma.application.findUnique({ where: { id: appId } })).offerExpiresAt;
     const evts = (await amy.get(`/api/applications/${appId}`)).body.application.events;

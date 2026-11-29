@@ -102,6 +102,7 @@ export const MOVES = Object.freeze({
     actor: ACTORS.LISTING_OWNER,
     action: 'rescind offer',
     label: 'Rescind offer',
+    clearsDeadline: true, // the offer is gone, so its deadline is too
   },
   reject: { to: STATES.REJECTED, actor: ACTORS.LISTING_OWNER, action: 'reject', label: 'Reject' },
 });
@@ -499,6 +500,7 @@ export async function move(user, id, slug, input = {}, now = new Date()) {
     }
 
     const data = { status: def.to };
+    if (def.clearsDeadline) data.offerExpiresAt = null;
     if (def.needsDeadline) {
       data.offerExpiresAt = offerDeadline(input, now);
       if (app.unit.status !== 'AVAILABLE') {
