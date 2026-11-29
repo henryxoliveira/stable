@@ -213,6 +213,124 @@ describe('races (each run several times; checks hold whoever wins)', () => {
   }, 60_000);
 });
 
+const WITHDRAW_DELAYS_MS = [0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275];
+
+/** Reset every application and make each unit available again (multi-unit rounds). */
+async function resetUnits(...unitIds) {
+  await prisma.applicationEvent.deleteMany();
+  await prisma.application.deleteMany();
+  await prisma.unit.updateMany({ where: { id: { in: unitIds } }, data: { status: 'AVAILABLE' } });
+}
+
+/** Hilltop holds an offer for 2B; Corner (Sam) has a SUBMITTED application for the same unit. */
+async function offerAndRival(w, corner) {
+  const offered = await offerTo(w, w.unit);
+  const res = await applyAs(w.sam, w.unit.id, corner.id);
+  expect(res.status).toBe(201);
+  return { offered, rival: res.body.application.id };
+}
+
+/** The rule: an application never has both a WITHDRAWN and a CLOSED event, and a close starts from SUBMITTED. */
+async function expectNoLostUpdate(rivalId, label) {
+  const history = await events(rivalId);
+  const to = history.map((e) => e.toStatus);
+  expect(to.includes('WITHDRAWN') && to.includes('CLOSED'), `${label}: ${to.join(' → ')}`).toBe(
+    false,
+  );
+  for (const e of history.filter((x) => x.toStatus === 'CLOSED')) {
+    expect(e.fromStatus, label).toBe('SUBMITTED');
+  }
+}
+
+describe('closing the other applications (lock order and lost updates)', () => {
+  it('two groups cross-accept on two units at the same moment: no deadlock, each unit leased once', async () => {
+    const w = await offeredWorld();
+    const corner = await makeGroup('Corner', [w.sam.user]);
+    const unit2 = await makeUnit(w.lou.user.id, { label: '3C' });
+    for (let round = 1; round <= 5; round += 1) {
+      await resetUnits(w.unit.id, unit2.id);
+      // Each group applies to BOTH units; Hilltop is offered 2B, Corner is offered 3C.
+      const hilltopOn1 = await offerTo(w, w.unit);
+      const hilltopOn2 = (await applyAs(w.amy, unit2.id, w.group.id)).body.application.id;
+      const cornerOn1 = (await applyAs(w.sam, w.unit.id, corner.id)).body.application.id;
+      const cornerOn2 = (await applyAs(w.sam, unit2.id, corner.id)).body.application.id;
+      expect((await act(w.lou, cornerOn2, 'start-review')).status).toBe(200);
+      expect((await act(w.lou, cornerOn2, 'offer', { offerDays: 3 })).status).toBe(200);
+
+      const [a, b] = await Promise.all([acceptAs(w.amy, hilltopOn1), acceptAs(w.sam, cornerOn2)]);
+      const label = `round ${round}: ${a.status} / ${b.status}`;
+      expect([a.status, b.status], label).toEqual([200, 200]); // never a 500 (deadlock)
+      expect(await unitStatus(w.unit.id), label).toBe('LEASED');
+      expect(await unitStatus(unit2.id), label).toBe('LEASED');
+      for (const unitId of [w.unit.id, unit2.id]) {
+        const accepted = await prisma.application.count({ where: { unitId, status: 'ACCEPTED' } });
+        expect(accepted, label).toBe(1);
+      }
+      for (const crossed of [hilltopOn2, cornerOn1]) {
+        expect(await statusOf(crossed), label).toBe('CLOSED');
+        const closes = (await events(crossed)).filter((e) => e.toStatus === 'CLOSED');
+        expect(closes, label).toHaveLength(1);
+      }
+    }
+  }, 90_000);
+
+  it("accept vs. the other group's withdraw: never both WITHDRAWN and CLOSED", async () => {
+    const w = await offeredWorld();
+    const corner = await makeGroup('Corner', [w.sam.user]);
+    const tally = { withdrawFirst: 0, acceptFirst: 0 };
+    for (let round = 1; round <= WITHDRAW_DELAYS_MS.length; round += 1) {
+      await resetRound(w.unit.id);
+      const { offered, rival } = await offerAndRival(w, corner);
+      const delay = WITHDRAW_DELAYS_MS[round - 1];
+      const [acc, wd] = await Promise.all([
+        acceptAs(w.amy, offered),
+        sleep(delay).then(() => act(w.sam, rival, 'withdraw')),
+      ]);
+      const label = `round ${round} (+${delay} ms): accept ${acc.status}, withdraw ${wd.status}`;
+      expect(acc.status, label).toBe(200);
+      expect([200, 409], label).toContain(wd.status);
+      // Which one won depends on timing (it differs on CI), so only the rules are checked.
+      if (wd.status === 200) {
+        tally.withdrawFirst += 1;
+        expect(await statusOf(rival), label).toBe('WITHDRAWN');
+      } else {
+        tally.acceptFirst += 1;
+        expect(await statusOf(rival), label).toBe('CLOSED');
+      }
+      await expectNoLostUpdate(rival, label);
+    }
+    console.info('accept vs. withdraw:', tally);
+  }, 120_000);
+
+  it('withdraw first, then accept: the application stays WITHDRAWN and accept still works', async () => {
+    const w = await offeredWorld();
+    const corner = await makeGroup('Corner', [w.sam.user]);
+    await resetRound(w.unit.id);
+    const { offered, rival } = await offerAndRival(w, corner);
+    expect((await act(w.sam, rival, 'withdraw')).status).toBe(200);
+    const acc = await acceptAs(w.amy, offered);
+    expect(acc.status).toBe(200);
+    expect(acc.body.application.closed).toBe(0);
+    expect(await statusOf(rival)).toBe('WITHDRAWN');
+    expect((await events(rival)).map((e) => e.toStatus)).toEqual(['SUBMITTED', 'WITHDRAWN']);
+  });
+
+  it('accept first, then withdraw: withdraw gets 409 and the application is CLOSED', async () => {
+    const w = await offeredWorld();
+    const corner = await makeGroup('Corner', [w.sam.user]);
+    await resetRound(w.unit.id);
+    const { offered, rival } = await offerAndRival(w, corner);
+    const acc = await acceptAs(w.amy, offered);
+    expect(acc.status).toBe(200);
+    expect(acc.body.application.closed).toBe(1);
+    expect((await act(w.sam, rival, 'withdraw')).status).toBe(409);
+    expect(await statusOf(rival)).toBe('CLOSED');
+    const history = await events(rival);
+    expect(history.map((e) => e.toStatus)).toEqual(['SUBMITTED', 'CLOSED']);
+    expect(history[1]).toMatchObject({ fromStatus: 'SUBMITTED', actorType: 'SYSTEM' });
+  });
+});
+
 describe('the deadline', () => {
   it('exactly at the deadline: refused (409) and the offer stays EXPIRED', async () => {
     const { amy, unit, appId } = await offeredWorld();

@@ -444,7 +444,10 @@ button). Only students reach this route; landlords and admins get 403.
 5. **Write:** the unit becomes `LEASED`, the application `ACCEPTED`, with an event for the student.
 6. **Close what's now impossible**, each with a `SYSTEM` event: every other open application for this unit ("This
    unit was leased to another group"), and every other open application from this group ("Your group accepted
-   another place"). Each close goes through `canTransition(…, CLOSED, SYSTEM)`.
+   another place"). Each close goes through `canTransition(…, CLOSED, SYSTEM)`. Those rows are locked first, all
+   at once in id order (`SELECT … ORDER BY id FOR UPDATE`), and their status is read under the lock. So two
+   accepts that close the same rows can't deadlock, and an application that was just withdrawn or rejected is
+   left as it is instead of being overwritten.
 7. **Commit.** A second accept for the same unit waits on the unit lock, then finds the unit leased (or its own
    application closed) and gets a clean 409. **Two groups can never both hold the unit.** A group that has
    accepted a place can't open new applications (409 `GROUP_ALREADY_PLACED`).
@@ -815,8 +818,11 @@ browser with its own cookies.
 | 133 | Open the apply page for a unit that isn't available                                                           | A                | no Submit button; a short note instead                                                                                              | ✅ pass (automated)         |
 | 134 | Term shown on the applications pages and the group page                                                       | A                | friendly label ("Fall 2026"), never the raw value                                                                                   | ✅ pass (automated)         |
 | 135 | History after an offer, and after rescinding and offering again                                               | A, L             | the latest "Offer made" line shows its deadline                                                                                     | ✅ pass (automated)         |
+| 136 | Race ×5: two groups cross-accept at the same moment (each has applied to both units)                          | A, S, L          | both 200 (no deadlock); each unit leased once; the two crossed applications closed once each                                        | ✅ pass (automated)         |
+| 137 | Race ×12 (stepped delays): accept vs. the other group withdrawing                                             | A, S, L          | accept 200; withdraw 200 → WITHDRAWN or 409 → CLOSED; never both events; a close starts from SUBMITTED                              | ✅ pass (automated)         |
+| 138 | Withdraw, then accept; accept, then withdraw                                                                  | A, S, L          | WITHDRAWN and accept 200 (nothing closed); withdraw 409 and the application CLOSED                                                  | ✅ pass (automated)         |
 
-Latest run (local, 2026-11-26): **290 tests, 14 files, all passing.**
+Latest run (local, 2026-11-27): **294 tests, 14 files, all passing.**
 
 ## Security review
 
