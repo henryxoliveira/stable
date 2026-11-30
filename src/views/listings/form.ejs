@@ -1,0 +1,39 @@
+<%- include('../partials/header', { title: listing ? 'Edit listing' : 'Create a listing' }) %>
+<p><a href="<%= back.href %>">← <%= back.label %></a></p>
+<h1><%= listing ? 'Edit listing' : 'Create a listing' %></h1>
+<p class="muted">For <strong><%= place.label %></strong> at <%= place.propertyName %>:
+  <%= formatCents(place.rentCents) %> per month, fits <%= place.beds %>
+  <%= place.beds === 1 ? 'person' : 'people' %>. Rent, beds, and the address come from the unit and its
+  property, so change those there.</p>
+
+<% if (listing && listing.reviewComment) { %>
+  <p class="alert"><strong>An admin asked for changes:</strong> “<%= listing.reviewComment %>”</p>
+<% } %>
+<% if (errors._form) { %>
+  <p class="alert" role="alert"><%= errors._form %>
+    <% if (errors.listingId) { %><a href="/listings/<%= errors.listingId %>">Open it</a>.<% } %></p>
+<% } %>
+
+<form method="post" action="<%= action %>" class="card" novalidate>
+  <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+
+  <label for="title">Title</label>
+  <input id="title" name="title" type="text" maxlength="80" required placeholder="e.g. Sunny 2-bedroom, five minutes from campus" value="<%= values.title || '' %>">
+  <%- include('../partials/field-error', { field: 'title' }) %>
+
+  <label for="description">Description</label>
+  <textarea id="description" name="description" rows="7" maxlength="2000" required placeholder="What should students know? Furnishing, laundry, pets, what's nearby."><%= values.description || '' %></textarea>
+  <%- include('../partials/field-error', { field: 'description' }) %>
+
+  <label for="availableFrom">Available from</label>
+  <input id="availableFrom" name="availableFrom" type="date" required value="<%= values.availableFrom || '' %>">
+  <%- include('../partials/field-error', { field: 'availableFrom' }) %>
+
+  <label for="leaseMonths">Lease length (months, 1 to 24)</label>
+  <input id="leaseMonths" name="leaseMonths" type="number" min="1" max="24" step="1" required value="<%= values.leaseMonths ?? '' %>">
+  <%- include('../partials/field-error', { field: 'leaseMonths' }) %>
+
+  <button type="submit" class="btn"><%= listing ? 'Save changes' : 'Save draft' %></button>
+  <p class="muted">Saving doesn't publish anything. You submit it for review from the listing page.</p>
+</form>
+<%- include('../partials/footer') %>

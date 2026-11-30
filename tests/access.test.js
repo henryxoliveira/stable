@@ -73,14 +73,15 @@ describe('role and status checks', () => {
     expect(res.body.error.code).toBe('ACCOUNT_PENDING');
   });
 
-  it('an ACTIVE landlord passes the status check (feature itself not built yet)', async () => {
+  it('an ACTIVE landlord passes the status check (the unknown listing is then a 404)', async () => {
     await createUser({ email: 'approved@example.com', role: 'LANDLORD', status: 'ACTIVE' });
     const landlord = newAgent();
     await login(landlord, 'approved@example.com');
     const page = await landlord.get('/dashboard/landlord');
     const csrf = page.text.match(/name="_csrf" value="([^"]+)"/)[1];
     const res = await landlord.post(`/api/listings/${SOME_ID}/submit`).set('x-csrf-token', csrf);
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
   });
 
   it('validates route params before reaching the controller', async () => {

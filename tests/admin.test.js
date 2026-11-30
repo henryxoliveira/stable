@@ -61,7 +61,7 @@ async function inviteAndGetId(owner, groupId, invitee, email) {
   return (await invitee.get('/api/groups')).body.invitations[0].id;
 }
 
-/** Try the listing-submit route: 403 ACCOUNT_PENDING until approved, then 501 (stub). */
+/** Try the listing-submit route: 403 ACCOUNT_PENDING until approved, then 404 (no such listing). */
 async function trySubmitListing(landlord) {
   const token = await getCsrfToken(landlord, '/dashboard/landlord');
   return landlord.post(`/api/listings/${MISSING_ID}/submit`).set('x-csrf-token', token);
@@ -98,7 +98,7 @@ describe('pending landlords', () => {
     expect(res.headers.location).toBe(ADMIN_PAGE);
 
     expect((await userByEmail('lena@example.com')).status).toBe('ACTIVE');
-    expect((await trySubmitListing(lena)).status).toBe(501); // same session, now past the check
+    expect((await trySubmitListing(lena)).status).toBe(404); // same session, now past the check
     expect((await admin.get('/api/admin/landlords/pending')).body.landlords).toEqual([]);
 
     const [event] = await events();

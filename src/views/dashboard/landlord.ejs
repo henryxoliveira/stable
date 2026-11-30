@@ -2,11 +2,14 @@
 <h1>Landlord dashboard</h1>
 <% if (currentUser.status === 'PENDING') { %>
   <p class="alert">Your account is <strong>pending approval</strong> by a Stable admin. You can set up
-    properties, but you can't publish listings until an admin approves your account.</p>
+    properties and draft listings, but you can't submit a listing until an admin approves your account.</p>
 <% } %>
-<p><a class="btn" href="/properties">Properties, units, and floor plans</a></p>
+<p><a class="btn" href="/properties">Properties, units, and floor plans</a>
+  <a class="btn" href="/listings">Listings</a></p>
+<p class="muted">Add a property and its units first. Then create a listing for each unit and submit it;
+  students see it once a Stable admin approves it.</p>
 <p>Coming soon:</p>
 <ul class="todo">
-  <li>Listings: submit for approval, revise when changes are requested</li>
+  <li>Photos and floor plan images</li>
 </ul>
 <%- include('../partials/footer') %>
