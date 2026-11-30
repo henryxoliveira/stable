@@ -400,3 +400,106 @@ describe('the notifications page, badge, and marking read', () => {
     expect(page.text).not.toContain('unread"');
   });
 });
+
+describe('locks: notifications vs. group actions', () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /**
+   * Hold the group's row lock until `release()` is called, so the test can line up
+   * who waits on it first. Resolves `held` once the lock is taken.
+   */
+  function holdGroupLock(groupId) {
+    let release;
+    let held;
+    const gate = new Promise((resolve) => (release = resolve));
+    const taken = new Promise((resolve) => (held = resolve));
+    const done = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM roommate_groups WHERE id = ${groupId}::uuid FOR UPDATE`;
+        held();
+        await gate;
+      },
+      { maxWait: 10_000, timeout: 20_000 },
+    );
+    return { taken, release, done };
+  }
+
+  it("a member's group action while another member accepts: no deadlock (40P01) and no 500", async () => {
+    // Lined up the way that used to deadlock: Amy's accept is first in line for the
+    // group lock; Ben's leave then locks Ben's users row and queues behind it. When
+    // the group lock frees up, accept runs and notifies Ben, which needs a FOR KEY
+    // SHARE lock on Ben's users row (the notification's foreign key). With FOR
+    // UPDATE on that row, Ben waited for the group and accept waited for Ben.
+    for (let round = 1; round <= 3; round += 1) {
+      await resetDb();
+      const w = await offeredWorld();
+      const gate = holdGroupLock(w.group.id);
+      await gate.taken;
+
+      const accepting = w.amy.post(`/api/applications/${w.appId}/accept`).then((r) => r);
+      await sleep(300); // accept is now waiting for the group lock
+      const leaving = w.ben.post(`/groups/${w.group.id}/leave`).then((r) => r);
+      await sleep(300); // leave holds Ben's users row and waits for the group lock
+      gate.release();
+      await gate.done;
+
+      const [acc, leave] = await Promise.all([accepting, leaving]);
+      const label = `round ${round}: accept ${acc.status}, leave ${leave.status}`;
+      expect(acc.status, label).toBe(200);
+      expect(leave.status, label).toBeLessThan(500);
+      expect(JSON.stringify(acc.body) + JSON.stringify(leave.body), label).not.toContain('40P01');
+      const benAccepted = await prisma.notification.count({
+        where: { userId: w.ben.user.id, type: 'OFFER_ACCEPTED' },
+      });
+      expect(benAccepted, label).toBe(1); // written in accept's transaction, despite Ben's lock
+    }
+  }, 120_000);
+});
+
+describe('review fixes (PR #17)', () => {
+  it('a GET page shows the right unread count in the header', async () => {
+    const { amy, ben, lou, appId } = await appliedWorld();
+    expect((await act(lou, appId, 'request-documents', { comment: 'ID please.' })).status).toBe(
+      200,
+    );
+    expect((await act(ben, appId, 'send-documents', { comment: 'Sent.' })).status).toBe(200);
+    expect((await act(lou, appId, 'start-review')).status).toBe(200);
+    // Amy has 2: documents requested and review started (sending documents notifies Lou).
+    const page = await amy.get('/groups');
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('aria-label="2 unread"');
+  });
+
+  it('opening /notifications expires a due offer nobody opened, and shows the notice', async () => {
+    const w = await offeredWorld();
+    await prisma.application.update({
+      where: { id: w.appId },
+      data: { offerExpiresAt: new Date(Date.now() - 1000) },
+    });
+    expect(await prisma.notification.count({ where: { type: 'OFFER_EXPIRED' } })).toBe(0);
+
+    const page = await w.amy.get('/notifications');
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('The offer for unit 2B at Franklin House expired');
+    expect((await prisma.application.findUnique({ where: { id: w.appId } })).status).toBe(
+      'EXPIRED',
+    );
+    // The landlord's page does the same check (here it's already expired, so no second event).
+    const api = await w.lou.get('/api/notifications');
+    expect(api.body.notifications.some((n) => n.type === 'OFFER_EXPIRED')).toBe(true);
+  });
+
+  it("someone with no part in the application doesn't trigger or see the expiry", async () => {
+    const w = await offeredWorld();
+    await prisma.application.update({
+      where: { id: w.appId },
+      data: { offerExpiresAt: new Date(Date.now() - 1000) },
+    });
+    const sam = await w.sam.get('/api/notifications');
+    expect(sam.status).toBe(200);
+    expect(sam.body.notifications).toEqual([]);
+    expect((await prisma.application.findUnique({ where: { id: w.appId } })).status).toBe(
+      'OFFERED',
+    );
+  });
+});

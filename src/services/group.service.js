@@ -22,6 +22,14 @@
  *     needs this lock.
  * No code path locks a group and then a user, so two transactions can never wait
  * on each other in a cycle.
+ *
+ * The users-row lock is FOR NO KEY UPDATE, not FOR UPDATE. Inserting a notification
+ * takes a FOR KEY SHARE lock on the recipient's users row (the foreign key check),
+ * and accept/invite insert notifications while holding a GROUP lock. FOR UPDATE
+ * would block that KEY SHARE, so "student locks self → waits for group" against
+ * "accept holds group → notifies that student" deadlocked (Postgres 40P01).
+ * FOR NO KEY UPDATE still makes group actions and promotion wait for each other,
+ * but doesn't block foreign-key checks.
  */
 import { prisma } from '../db/prisma.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/httpError.js';
@@ -100,9 +108,11 @@ const USER_PUBLIC = { select: { id: true, email: true } };
  * account since then. Promotion locks the same row (admin.service.js), so after
  * this point the role can't change until we commit. Without this check, a
  * promote landing between the two could leave an admin stuck in a group.
+ * FOR NO KEY UPDATE (not FOR UPDATE): see LOCK ORDER at the top of this file.
  */
 async function lockUser(tx, userId) {
-  const [row] = await tx.$queryRaw`SELECT role FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+  const [row] = await tx.$queryRaw`
+    SELECT role FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
   if (row?.role !== 'STUDENT') throw forbidden('Only students can use roommate groups.');
 }
 
@@ -443,6 +453,9 @@ export async function inviteByEmail(user, groupId, email) {
 
     await logEvent(tx, { groupId, actorId: user.id, type: 'INVITED', detail: { email } });
 
+    // The response to the owner is identical either way, but the timing differs slightly:
+    // when the account exists there's one extra insert (the notification). Accepted for
+    // this prototype (README, Security review).
     const invitee = await tx.user.findFirst({
       where: { email, role: 'STUDENT' },
       select: { id: true },

@@ -13,13 +13,20 @@
  * LOCK ORDER (prevents deadlocks; every path takes locks in this order):
  *   apply        = group row → unit row
  *   make offer   = unit row → application row
- *   accept       = group row → unit row → application row (then it updates the other
- *                  open applications it closes)
+ *   accept       = group row → unit row → application row → then the other open
+ *                  applications it closes, all locked at once in id order
  *   other moves  = application row only
  *   archiving a listing (listing.service.js) = listing row → unit row → the unit's open
  *                  applications, locked in id order (closeForArchivedListing below)
+ *   offer expiry = one application row per transaction (see expireDueOffers)
  * Nothing ever holds a later lock while waiting for an earlier one, so two
- * transactions can't wait on each other in a cycle.
+ * transactions can't wait on each other in a cycle. In particular:
+ *   - Two accepts that close the same applications lock them in the same (id) order,
+ *     so one waits for the other instead of each holding a row the other needs.
+ *   - The application an accept is accepting can only be among ANOTHER accept's rows
+ *     to close if both share its unit or group, and then they already queue on that lock.
+ *   - Offer expiry and the other moves hold a single application row and never wait for
+ *     a second lock, so they can't close a cycle with accept's id-ordered locks.
  *
  * Offer expiry: whenever applications are read (and before every move), any OFFERED
  * application past its deadline becomes EXPIRED with a SYSTEM event. Exactly at the
@@ -106,6 +113,7 @@ export const MOVES = Object.freeze({
     actor: ACTORS.LISTING_OWNER,
     action: 'rescind offer',
     label: 'Rescind offer',
+    clearsDeadline: true, // the offer is gone, so its deadline is too
   },
   reject: { to: STATES.REJECTED, actor: ACTORS.LISTING_OWNER, action: 'reject', label: 'Reject' },
 });
@@ -156,6 +164,10 @@ const DETAIL_INCLUDE = {
  * Expire every OFFERED application matching `where` whose deadline has passed.
  * Each one is moved by a conditional update (still OFFERED and past the deadline),
  * so two reads at the same moment can't both write the SYSTEM event.
+ * Each application gets its OWN short transaction that locks only that one row
+ * (the update is filtered by id; the event insert only checks that same row). It
+ * never holds one application lock while waiting for another, so it can't deadlock
+ * with accept(), which locks several rows (in id order).
  * @param {object} where  extra Prisma filter, e.g. { id } or { unitId }
  * @param {Date} now
  * @returns {Promise<number>} how many were expired
@@ -615,6 +627,7 @@ export async function move(user, id, slug, input = {}, now = new Date()) {
     }
 
     const data = { status: def.to };
+    if (def.clearsDeadline) data.offerExpiresAt = null;
     if (def.needsDeadline) {
       data.offerExpiresAt = offerDeadline(input, now);
       if (app.unit.status !== 'AVAILABLE') {
@@ -780,15 +793,20 @@ async function acceptInTx(tx, user, id, now) {
     link: c.groupLink,
   });
 
-  // Close everything else this acceptance makes impossible.
-  const others = await tx.application.findMany({
-    where: {
-      id: { not: id },
-      status: { in: OPEN_STATES },
-      OR: [{ unitId: app.unitId }, { groupId: app.groupId }],
-    },
-    select: { id: true, status: true, unitId: true },
-  });
+  // Close everything else this acceptance makes impossible. Lock those rows first,
+  // all in id order (so two accepts closing the same rows can't deadlock), and read
+  // their status UNDER the lock: if a withdraw or reject holds a row, FOR UPDATE waits
+  // for it and Postgres re-checks the WHERE against the committed row, so an
+  // application that just became WITHDRAWN/REJECTED is left alone (no lost update,
+  // no stale fromStatus in its history).
+  const others = await tx.$queryRaw`
+    SELECT id, status::text AS status, unit_id AS "unitId"
+    FROM applications
+    WHERE id <> ${id}::uuid
+      AND status::text = ANY(${OPEN_STATES})
+      AND (unit_id = ${app.unitId}::uuid OR group_id = ${app.groupId}::uuid)
+    ORDER BY id
+    FOR UPDATE`;
   for (const other of others) {
     const close = canTransition(other.status, STATES.CLOSED, ACTORS.SYSTEM);
     if (!close.allowed) throw refusalError(close); // can't happen for open states; never skip silently
