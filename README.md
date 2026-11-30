@@ -65,7 +65,9 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 | Role and account-status checks; record-ownership helper                               | ✅     |
 | First-admin seed script (idempotent)                                                  | ✅     |
 | Admin: approve or reject landlord accounts; promote admins                            | ✅     |
-| Landlord: properties, units, floor plans; listing approval workflow                   | 🚧     |
+| Landlord: properties, units, floor plans; listings drafted and submitted for review   | ✅     |
+| Admin review queue for listings: approve, return with a comment, or reject            | ✅     |
+| Students browse approved listings (unapproved ones are filtered out in the query)     | ✅     |
 | Floor plan and photo uploads to Google Cloud Storage                                  | ⬜     |
 | Interactive map (Leaflet + OpenStreetMap), with price, units, and floor plans per pin | ⬜     |
 | Search filters: price per person, distance to campus (haversine), bedrooms            | ⬜     |
@@ -96,7 +98,9 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 | Account approved (not PENDING)           | `requireActiveAccount` in `src/middleware/auth.js`                                              |
 | Owns this specific record                | `assertOwnership` / `loadOwned` in `src/middleware/authorize.js`                                |
 | Can't self-register as admin             | zod enum in `src/validation/auth.schemas.js` **and** a guard in `src/services/auth.service.js`  |
-| Unapproved listings hidden from students | Prisma `where` filter in the listing service (TODO)                                             |
+| Unapproved listings hidden from students | `visibleTo()` in `src/services/listing.service.js`: the `where` of every listing query          |
+| Listing: only its landlord edits/submits | `loadForOwner()` / `actorFor()` in `listing.service.js` (404 others; admins 403)                |
+| Listing review: admins only              | `requireRole('ADMIN')` on `/admin/listings/…`, and the rules in `listing.workflow.js`           |
 | Property, unit, floor plan: owner only   | `assertCanEdit()` in `src/services/property.service.js` (404 others; admins view, 403 on edit)  |
 | Group page/actions: member or invitee    | `loadAccess()` in `src/services/group.service.js` (404 for anyone else; admins may view)        |
 | Approve/reject landlords; promote admins | `requireRole('ADMIN')`; `src/services/admin.service.js` re-checks the status inside the UPDATE  |
@@ -147,16 +151,80 @@ illegal transition (for example, accepting an offer that has expired) is rejecte
 
 ```mermaid
 stateDiagram-v2
-    [*] --> draft
+    [*] --> draft: landlord creates a listing for a unit
     draft --> submitted: landlord submits (account must be ACTIVE)
-    submitted --> changes_requested: admin returns (comment required)
-    changes_requested --> submitted: landlord revises & resubmits
+    submitted --> changes_requested: admin returns it (comment required)
+    changes_requested --> submitted: landlord revises and resubmits
     submitted --> approved: admin approves
     submitted --> rejected: admin rejects
     approved --> archived: landlord or admin archives
+    rejected --> [*]
+    archived --> [*]
 ```
 
-Only `approved` listings appear on the map or in student search results.
+Only `approved` listings are ever shown to students.
+
+**What a listing is.** The advertisement for one unit: a title, a description, the date it is available
+from, and the lease length in months. Rent, utilities, parking, beds, and the address are not copied into
+the listing. They are read from the unit and its property, so there is one place to change them. A landlord
+creates listings from **Listings** on their dashboard (`/listings`) or from a unit on the property page.
+
+**Where these rules live.** The states, the allowed moves, who may make each move, and the "comment required"
+rule are in one file with no database: `src/services/listing.workflow.js`. `src/services/listing.service.js`
+asks it before every status change; it adds the database, the lock, the history, and the notifications, but
+never its own copy of the rules. A test reads the diagram above and checks that the code allows exactly the
+same moves. If you change the diagram, the test fails until the code matches (and the other way round).
+
+| Rule                                                                            | Failure                                    |
+| ------------------------------------------------------------------------------- | ------------------------------------------ |
+| Only the unit's landlord creates, edits, or submits a listing                   | other landlords 404; admins, students 403  |
+| A unit has one live listing at a time (draft, in review, returned, or approved) | 409 `LISTING_EXISTS`                       |
+| A leased unit can't be listed                                                   | 409 `UNIT_NOT_AVAILABLE`                   |
+| The text can change only as a draft, or after an admin returned it              | 409 `LISTING_NOT_EDITABLE`                 |
+| Submitting needs an ACTIVE account (a pending landlord can still write drafts)  | 403 `ACCOUNT_PENDING`                      |
+| Only an admin approves, returns, or rejects, and only a submitted listing       | 403; 409 `ILLEGAL_TRANSITION`              |
+| Returning a listing needs a comment, which the landlord sees on the listing     | 400                                        |
+| Rejected and archived listings are finished (the unit can get a new listing)    | 409 `FINAL_STATE`                          |
+| Only an approved listing can be archived, by its landlord or an admin           | 409 `ILLEGAL_TRANSITION`; other people 404 |
+
+- **Who sees what.** `visibleTo()` builds the Prisma `where` for every listing query. An admin sees every
+  listing, a landlord sees their own, and a student sees only `APPROVED` listings whose landlord is ACTIVE.
+  Because the filter is in the query, a listing a student may not see is never loaded, and it looks exactly
+  like a missing one (404). Students also get the public details only: never the review history, an admin's
+  comments, or the landlord's email. The student list (`/listings`) shows units that are still available,
+  lowest rent first.
+- **The review queue** (`/admin/listings`) lists submitted listings, oldest submission first. The admin opens
+  one, reads it, and approves it, returns it with a comment, or rejects it (the reason is optional). The page
+  also shows the latest decisions, and the admin dashboard shows how many listings are waiting.
+- **Two people at the same moment.** Every move locks the listing row (`SELECT … FOR UPDATE`) and then asks the
+  rules, so when two admins decide at once the second gets a 409 and only one decision is recorded. "One live
+  listing per unit" is also a partial unique index in the database, so two "create listing" requests at the same
+  moment can't both succeed. An edit only lands while the listing is still editable (the update's `WHERE`
+  re-checks the status), so the admin reviews exactly what was submitted and students see exactly what was approved.
+- **Archiving** takes an approved listing off the market. In the same transaction it closes the unit's open
+  applications (`CLOSED`, with a `SYSTEM` event "The listing was taken down") and tells each group, so nobody is
+  left holding an application or an offer for a place that is gone. The listing page says how many applications
+  would be closed before the landlord clicks. Locks are taken in the order listing row, unit row, then the open
+  applications by id, which fits the order applying and accepting use (Workflow C).
+- **History and notifications.** Every status change writes a `listing_events` row (who, from, to, comment, when)
+  in the same transaction. The landlord and admins see that history on the listing page. Submitting notifies the
+  admins, and each decision notifies the landlord (see Notifications).
+- **Worked out on the page:** the monthly total (rent + utilities + parking), and the most one person pays if
+  every bed is taken. That split uses the cost calculator's `splitCents()`, so it is exact to the cent.
+
+| Route (each also answers JSON under `/api/…`)                       | Who                       | What                                  |
+| ------------------------------------------------------------------- | ------------------------- | ------------------------------------- |
+| `GET /listings`, `GET /listings/:id`                                | anyone logged in          | The list and one listing, by role     |
+| `GET /units/:id/listings/new`, `POST /units/:id/listings`           | the unit's landlord       | Create a draft                        |
+| `GET /listings/:id/edit`, `POST /listings/:id`                      | the listing's landlord    | Edit a draft or a returned listing    |
+| `POST /listings/:id/submit`                                         | its landlord, if ACTIVE   | Submit (or resubmit) for review       |
+| `POST /listings/:id/archive`                                        | its landlord, or an admin | Archive an approved listing           |
+| `GET /admin/listings`                                               | admin                     | The review queue and recent decisions |
+| `POST /admin/listings/:id/approve`, `…/request-changes`, `…/reject` | admin                     | Decide a submitted listing            |
+
+Code: `src/services/listing.workflow.js`, `src/services/listing.service.js`,
+`src/controllers/listings.controller.js`, `src/validation/listing.schemas.js`, views in `src/views/listings/`
+and `src/views/admin/listings.ejs`.
 
 ### B. Roommate group
 
@@ -238,10 +306,10 @@ stateDiagram-v2
     submitted --> withdrawn: group withdraws
     docs_requested --> withdrawn: group withdraws
     under_review --> withdrawn: group withdraws
-    submitted --> closed: system closes it (unit leased, or group placed elsewhere)
-    docs_requested --> closed: system closes it (unit leased, or group placed elsewhere)
-    under_review --> closed: system closes it (unit leased, or group placed elsewhere)
-    offered --> closed: system closes it (unit leased, or group placed elsewhere)
+    submitted --> closed: system closes it (unit leased, group placed elsewhere, or listing archived)
+    docs_requested --> closed: system closes it (unit leased, group placed elsewhere, or listing archived)
+    under_review --> closed: system closes it (unit leased, group placed elsewhere, or listing archived)
+    offered --> closed: system closes it (unit leased, group placed elsewhere, or listing archived)
     accepted --> [*]
     declined --> [*]
     expired --> [*]
@@ -258,12 +326,13 @@ change: it adds the database, the locks, and the history, but never its own copy
 - In the code, states are written in capitals (`DOCS_REQUESTED`). The diagram above uses lowercase to stay readable.
   Pages show friendly names such as "Documents requested".
 - Each move has exactly one kind of actor: a **group member**, the **listing owner** (landlord), or the
-  **system** (expiring an offer, or closing other applications when a group accepts). A move by the wrong
-  person is refused.
+  **system** (expiring an offer, or closing applications when a group accepts or a listing is archived). A move
+  by the wrong person is refused.
 - Finished applications (accepted, declined, expired, rejected, withdrawn, closed) can't change any more.
 - **Closed** means the system closed it: when a group accepts an offer, every other open application for that
   unit is closed ("This unit was leased to another group"), and so is every other open application from that
-  group ("Your group accepted another place"), because a group can't lease two places.
+  group ("Your group accepted another place"), because a group can't lease two places. Archiving a listing
+  closes the unit's open applications the same way ("The listing was taken down").
 - Once an offer is made, the group can accept or decline, but not withdraw.
 - **Deadline:** an offer counts as expired at the exact deadline time. Accepting needs the deadline and the
   current time to be checked; if they are missing or not valid dates, the move is refused, so later code can't skip the check.
@@ -272,6 +341,7 @@ change: it adds the database, the locks, and the history, but never its own copy
 
 Rules:
 
+- A group can apply only to a unit that has an approved listing (Workflow A). Anything else is a 404.
 - The group size must fit the unit (beds; if a unit doesn't list beds, its bedrooms).
 - A group can have only one active application per unit.
 - An offer has a deadline. A scheduled job or a check-on-read moves it to `expired` when the deadline
@@ -295,6 +365,9 @@ the event does. Nobody is notified about their own action. There is no email.
 | Accepting closes another application                                  | That group's members, with the reason; and its landlord if it was for another unit |
 | An offer expires                                                      | Each member of the group, and the landlord                                         |
 | A student is invited to a group                                       | The invited student, if an account with that email already exists                  |
+| A landlord submits (or resubmits) a listing for review                | Every admin                                                                        |
+| An admin approves, returns, rejects, or archives a listing            | The listing's landlord (with the admin's comment, if there is one)                 |
+| Archiving a listing closes an application                             | That group's members, with the reason                                              |
 
 Comments are included in the message, quoted. The header shows an unread count. `/notifications` lists the
 latest 100, newest first, with "Mark read" and "Mark all as read". Every query filters on the logged-in user,
@@ -423,7 +496,7 @@ middleware steps are already in place.
 9. Protected routes, then the 404 handler and the central error handler.
 
 **1. Student A applies for the group** with `POST /api/units/:unitId/applications { groupId }` (the page form posts
-to `/units/:unitId/apply`). Listings don't exist yet (A3), so students apply to a unit by link for now:
+to `/units/:unitId/apply`). Students get there from the "Apply as a group" button on a listing's page:
 
 1. **Route:** `protected.routes.js` → `requireRole('STUDENT')`.
 2. **Validation:** `validate(unitIdParams)` and `validate(applyBody)` check the ids with zod. Bad input gets a 400
@@ -433,7 +506,8 @@ to `/units/:unitId/apply`). Listings don't exist yet (A3), so students apply to 
    - Lock the group row and check that the student is an accepted member (otherwise 404). Two members clicking
      "apply" at the same moment run one after the other, so only one application is created.
    - Lock the unit row, so the unit can't be marked leased halfway through.
-   - The unit's landlord must be ACTIVE (otherwise 404). _TODO (A3): require an approved listing instead._
+   - The unit must have an APPROVED listing, and its landlord must be ACTIVE. Otherwise the answer is 404, the
+     same as for a unit that doesn't exist, because students may not see unapproved listings.
 5. **Business rules**, each failure a 409 with its own code: the group is ready (`isReady`: nobody still invited),
    it fits the unit (`groupFitsUnit`: beds, or bedrooms), the unit is AVAILABLE, and the group has no other open
    application for this unit. `canTransition(null, SUBMITTED, GROUP_MEMBER)` must agree.
@@ -476,7 +550,8 @@ button). Only students reach this route; landlords and admins get 403.
 3. **Ask the rules:** `canTransition(OFFERED, ACCEPTED, GROUP_MEMBER, { offerExpiresAt, now })`. If the offer was
    rescinded, declined, or accepted a moment earlier, this refuses with a 409.
 4. **Re-check what may have changed since the group applied**, each a 409: the group is still ready (nobody
-   still invited), it still fits the unit, the unit is still `AVAILABLE`, and the landlord is still ACTIVE.
+   still invited), it still fits the unit, the unit is still `AVAILABLE`, the landlord is still ACTIVE, and the
+   unit's listing is still approved.
 5. **Write:** the unit becomes `LEASED`, the application `ACCEPTED`, with an event for the student.
 6. **Close what's now impossible**, each with a `SYSTEM` event: every other open application for this unit ("This
    unit was leased to another group"), and every other open application from this group ("Your group accepted
@@ -491,7 +566,8 @@ button). Only students reach this route; landlords and admins get 403.
 
 **Implemented now** (`prisma/schema.prisma`, migrations `20261102000000_init`, `20261110030323_roommate_groups`,
 `20261124073118_cost_estimates`, `20261125024115_admin_account_decisions`, `20261125025154_properties_units_floor_plans`,
-`20261126065226_applications`, `20261126075425_application_closed`, and `20261126180000_notifications`):
+`20261126065226_applications`, `20261126075425_application_closed`, `20261126180000_notifications`, and
+`20261127060839_listings`):
 
 | Table            | Columns                                                                                                                                                                          | Notes                                    |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
@@ -577,20 +653,42 @@ erDiagram
     users ||--o{ notifications : receives
 ```
 
-**Planned** (each one will arrive in a migration in the PR that needs it):
+**Listings** (migration `20261127060839_listings`, which also adds the five `LISTING_…` notification types):
+
+| Table            | Columns                                                                                                                                                 | Notes                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `listings`       | `id`, `unit_id` → units, `status`, `title`, `description`, `available_from` (a date), `lease_months` (1–24), `submitted_at`, `created_at`, `updated_at` | The advertisement for one unit. **Partial unique index: one live listing per unit.** CHECKs below. |
+| `listing_events` | `id`, `listing_id` → listings, `actor_id` → users, `actor_type`, `from_status`, `to_status`, `comment`, `created_at`                                    | Append-only history: every status change, who made it, and the admin's comment.                    |
+
+Statuses are the ones in Workflow A, written in capitals (`DRAFT`, `SUBMITTED`, `CHANGES_REQUESTED`, `APPROVED`,
+`REJECTED`, `ARCHIVED`). `actor_type` is `OWNER` (the landlord) or `ADMIN`. A listing has no owner column: it
+belongs to whoever owns its unit's property, the same rule units and floor plans use. `submitted_at` is the last
+time it was submitted, which orders the review queue.
+
+The database refuses bad rows even if the app had a bug: a second live listing for a unit (the partial unique
+index covers `DRAFT`, `SUBMITTED`, `CHANGES_REQUESTED`, and `APPROVED`), a lease outside 1 to 24 months, a blank
+or over-long title or description, a `SUBMITTED` listing with no `submitted_at`, and a "changes requested" event
+with no comment.
 
 ```mermaid
 erDiagram
     units ||--o{ listings : "listed as"
-    users ||--o{ listings : owns
-    listings ||--o{ listing_reviews : "admin comments"
+    listings ||--o{ listing_events : "history"
+    users ||--o{ listing_events : "made the move"
+```
+
+**Planned** (each one will arrive in a migration in the PR that needs it):
+
+```mermaid
+erDiagram
     listings ||--o{ photos : has
     users ||--o{ saved_listings : saves
+    listings ||--o{ saved_listings : "saved as"
     applications ||--o{ application_documents : has
 ```
 
-Key fields (planned): `listings(status, kind off_campus|on_campus|sublease, owner_id)`.
-Money is stored in integer cents.
+Planned for student subleases (B6 part 2): a `kind` (off-campus, on-campus, or sublease) and an owner on
+`listings`, because a sublease is a listing a student owns. Money is stored in integer cents.
 
 ## Local setup
 
@@ -760,7 +858,7 @@ browser with its own cookies.
 | 12  | Anonymous `GET /api/me`                                                                                       | anonymous        | 401 `{ error: { code, message } }`                                                                                                  | ✅ pass (automated)         |
 | 13  | Student opens the admin or landlord dashboard                                                                 | student          | 403                                                                                                                                 | ✅ pass (automated)         |
 | 14  | Pending landlord submits a listing                                                                            | pending landlord | 403 `ACCOUNT_PENDING`                                                                                                               | ✅ pass (automated)         |
-| 15  | Active landlord submits (feature stub)                                                                        | active landlord  | passes checks → 501                                                                                                                 | ✅ pass (automated)         |
+| 15  | Active landlord submits a listing id that does not exist                                                      | active landlord  | passes the status check → 404                                                                                                       | ✅ pass (automated)         |
 | 16  | Invalid route param                                                                                           | active landlord  | 400 `VALIDATION_ERROR`                                                                                                              | ✅ pass (automated)         |
 | 17  | Ownership helper: owner, admin, other landlord                                                                | unit test        | allow, allow, 404                                                                                                                   | ✅ pass (automated)         |
 | 18  | `seed:admin` twice, then with an existing non-admin email                                                     | script           | created → exists (hash unchanged) → conflict (not promoted)                                                                         | ✅ pass (automated)         |
@@ -820,7 +918,7 @@ browser with its own cookies.
 | 72  | Accept or expire an offer without passing the deadline                                                        | unit test        | refused (`MISSING_DEADLINE`), so the check can't be skipped                                                                         | ✅ pass (automated)         |
 | 73  | Group size vs. unit: equal, one too many, beds vs. bedrooms, 1 and 16 people, bad sizes                       | unit test        | fits only when size ≤ beds (or bedrooms if no beds)                                                                                 | ✅ pass (automated)         |
 | 74  | Landlord registers; admin sees them in the queue (students never do)                                          | L, S, admin      | listed on the page, API, and dashboard count; no hash in JSON                                                                       | ✅ pass (automated)         |
-| 75  | Admin approves; the landlord's existing session submits a listing                                             | L, admin         | ACTIVE; 403 `ACCOUNT_PENDING` → 501 stub; 1 audit event                                                                             | ✅ pass (automated)         |
+| 75  | Admin approves; the landlord's existing session submits a listing                                             | L, admin         | ACTIVE; 403 `ACCOUNT_PENDING` → 404 (no such listing); 1 audit event                                                                | ✅ pass (automated)         |
 | 76  | Admin rejects with a reason                                                                                   | L, admin         | REJECTED; session 401; login 401; reason saved and shown                                                                            | ✅ pass (automated)         |
 | 77  | Reject with a blank reason                                                                                    | L, admin         | saved as no reason (`null`)                                                                                                         | ✅ pass (automated)         |
 | 78  | Approve, then reject or approve again                                                                         | L, admin         | 409 `NOT_PENDING`; still ACTIVE; 1 audit event                                                                                      | ✅ pass (automated)         |
@@ -892,8 +990,38 @@ browser with its own cookies.
 | 144 | Bad id, no CSRF token, logged out (anonymous); an admin's page                                                | A, L, admin      | 400 / 403 / redirect to login; the admin's page is empty                                                                            | ✅ pass (automated)         |
 | 145 | Student promoted after the role check but before the group service locks their row (accept, create group)     | A, B, admin      | 403; no membership; invite still pending                                                                                            | ✅ pass (automated)         |
 | 146 | Promote a student with pending invites from two groups                                                        | A, C, B, admin   | ADMIN; both invites CANCELLED; both groups ready; history line names the reason                                                     | ✅ pass (automated)         |
+| 147 | Listing rules: every allowed move, wrong actor, illegal and final moves, the comment rule                     | unit test        | matches the Workflow A diagram exactly; plain-English reasons; "request changes" needs a comment                                    | ✅ pass (automated)         |
+| 148 | Landlord creates a draft (form and JSON), then edits it                                                       | L                | `DRAFT`; date saved as a calendar day; first `listing_events` row; edits saved without a new event                                  | ✅ pass (automated)         |
+| 149 | Pending landlord drafts and edits a listing, then tries to submit it                                          | P                | drafts work; submit 403 `ACCOUNT_PENDING`; the page explains why                                                                    | ✅ pass (automated)         |
+| 150 | Second listing for a unit; again after a reject and after an archive; a leased unit                           | L, admin         | 409 `LISTING_EXISTS` (with the id), then allowed; 409 `UNIT_NOT_AVAILABLE`                                                          | ✅ pass (automated)         |
+| 151 | Race ×5: two "create listing" requests for one unit at the same moment                                        | L                | exactly one 201 and one 409 each time; one row                                                                                      | ✅ pass (automated)         |
+| 152 | Listing input: blank or too-long text, impossible or malformed dates, lease 0 / 25 / 2.5 / "a year"           | L                | 400 with the right field; nothing saved; the form is shown again with what was typed                                                | ✅ pass (automated)         |
+| 153 | Submit → returned with a comment → revised → resubmitted → approved                                           | L, admin, S      | each move works; comment required (400); student 404 until approved; 5 event rows; queue and count                                  | ✅ pass (automated)         |
+| 154 | Reject with a reason; then edit, resubmit, and create a new listing                                           | L, admin         | final: 409 `LISTING_NOT_EDITABLE` / `FINAL_STATE`; a new listing for the unit is allowed                                            | ✅ pass (automated)         |
+| 155 | Archive by the landlord, then by an admin with a note                                                         | L, admin, S      | `ARCHIVED`; students stop seeing it (404); the note is on the landlord's page                                                       | ✅ pass (automated)         |
+| 156 | Illegal moves: decide or archive a draft, edit or resubmit while in review, decide twice                      | L, admin         | 409 with the workflow's reason; nothing changes; 3 event rows                                                                       | ✅ pass (automated)         |
+| 157 | Race ×5: two admins approve and reject the same listing at the same moment                                    | 2 admins         | exactly one 200 and one 409; exactly one decision event                                                                             | ✅ pass (automated)         |
+| 158 | Review queue order after one listing is returned and resubmitted                                              | L, admin         | oldest submission first; the resubmitted one goes to the back                                                                       | ✅ pass (automated)         |
+| 159 | Listing buttons through the HTML forms; a missing comment; a stale click                                      | L, admin         | redirects; 400 and 409 show the listing page again with the reason                                                                  | ✅ pass (automated)         |
+| 160 | One listing in every status, read by a student, the landlord, and an admin                                    | S, L, admin      | student: only `APPROVED` (list, page, API), 404 for the rest; the others see all six                                                | ✅ pass (automated)         |
+| 161 | Student reads an approved listing that was returned once                                                      | S, L, admin      | public details only: no history, no admin comment, no landlord email                                                                | ✅ pass (automated)         |
+| 162 | Listing costs: rent + utilities + parking, split by the number of beds                                        | S                | total 415001 cents; largest share 138334 cents (`$1,383.34`)                                                                        | ✅ pass (automated)         |
+| 163 | Listing whose landlord is suspended; listing whose unit is leased                                             | S                | hidden everywhere while not ACTIVE; a leased unit leaves the list and its page has no Apply                                         | ✅ pass (automated)         |
+| 164 | HTML typed into a title, a description, and an admin's comment                                                | L, admin, S      | shown as text (escaped) on every page                                                                                               | ✅ pass (automated)         |
+| 165 | Student uses the landlord and admin listing routes                                                            | S                | 403 everywhere; nothing changes                                                                                                     | ✅ pass (automated)         |
+| 166 | Another landlord opens or changes someone's listing, or lists their unit                                      | L, L2            | 404 on every page and action; their own list is empty                                                                               | ✅ pass (automated)         |
+| 167 | Landlord on the admin review routes; admin on create, edit, and submit                                        | L, admin         | 403; nothing changes (an admin can still read every listing)                                                                        | ✅ pass (automated)         |
+| 168 | Logged-out visitor on listing pages; POST without a CSRF token                                                | anonymous, L     | 302 → `/login` / 401; 403 and nothing changes                                                                                       | ✅ pass (automated)         |
+| 169 | Apply to a unit with no listing, a draft, one in review, then an approved one                                 | A, L, admin      | 404 / 404 / 404 / 201; the apply page links back to the listing                                                                     | ✅ pass (automated)         |
+| 170 | Archive a listing that has an offer, a waiting application, and a withdrawn one                               | A, B, C, D, L    | open ones `CLOSED` (`SYSTEM` event, reason); each member notified; the offer can't be accepted                                      | ✅ pass (automated)         |
+| 171 | Race ×5: accept an offer vs. archive its listing                                                              | A, L             | accepted and leased, or closed and still available; never an open offer on an archived listing                                      | ✅ pass (automated)         |
+| 172 | Accept an offer whose listing is no longer approved (changed in the database)                                 | A, L             | 409 `LISTING_NOT_APPROVED`; unit not leased                                                                                         | ✅ pass (automated)         |
+| 173 | Listing notifications: submit, each decision, archive by the landlord and by an admin                         | L, 2 admins      | admins on submit; the landlord on each decision; nobody for their own action; none if refused                                       | ✅ pass (automated)         |
+| 174 | Dashboards, property page, "My listings", an empty student list                                               | S, L, admin      | links and the waiting count shown; a unit without a listing offers "Create a listing"                                               | ✅ pass (automated)         |
+| 175 | Listing rows written straight into the database                                                               | none             | refused: second live listing, bad lease, blank title, return without a comment, submit without a time                               | ✅ pass (automated)         |
+| 176 | A calendar date shown on a page (`formatDateOnly`)                                                            | unit test        | "Sep 1, 2027", never the day before                                                                                                 | ✅ pass (automated)         |
 
-Latest run (local, 2026-11-26): **305 tests, 15 files, all passing.**
+Latest run (local, 2026-11-27): **430 tests, 18 files, all passing.**
 
 ## Security review
 
@@ -928,22 +1056,28 @@ when Prisma 6.x or ESLint ship patched releases.
   verification would fix this.
 - Invitations are in-app only: no email is sent, so the owner has to tell the person to log in or register.
 - A student can be invited to several groups for the same term, but can join only one (the others get 409 on accept).
-- Properties, units, and floor plans can't be deleted yet (listings and applications will point at units).
+- Properties, units, floor plans, and listings can't be deleted yet (listings and applications point at units).
 - Map coordinates are typed in by hand. There's no address lookup (geocoding) yet.
 - **Applications are only re-checked at the end.** The group's size and readiness are checked when it applies and
   again when it accepts an offer. In between, if someone leaves or joins, the application stays open and the
   landlord's moves still work; a group that no longer fits finds out when it tries to accept.
 - Leaving or disbanding a group doesn't withdraw its open applications yet.
 - "Send documents" only records a comment for now; uploading the files arrives with Google Cloud Storage (A4).
-- There are no listings yet (A3), so students reach a unit's apply page by link, and any ACTIVE landlord's unit
-  can be applied to. Once A3 lands, only units with an approved listing will accept applications.
+- **A unit can still be edited after its listing is approved.** The admin approves the listing's text, but rent,
+  beds, and the address are read from the unit and its property, and the landlord can change those later without
+  another review. An admin can archive a listing that no longer matches.
+- A listing can't be withdrawn from review, un-archived, or un-rejected. A draft made by mistake stays a draft.
+  After a rejection or an archive, the landlord creates a new listing for the unit.
+- The student listing page has no search, filters, map, or photos yet (A4 and A5), and a listing is plain text.
+- Every admin is notified when a listing is submitted, which would be noisy with many admins.
 - Offers expire when someone next looks at the application (or tries to act on it), not on a timer. Nobody
   sees the old status, but the expiry is recorded at that moment, not exactly at the deadline.
 - Notifications are in-app only (no email), and a page shows new ones only after it's reloaded. The page lists
   the latest 100.
 - An invite notifies only a student who already has an account. Someone who registers later still sees the
   invite on their groups page, but gets no notification for it.
-- Student subleases (B6 part 2) wait for listings (A3), since a sublease is a listing a student owns.
+- Student subleases (B6 part 2) aren't built yet. A sublease will be a listing a student owns, on top of the
+  listing workflow (the landlord-only listing routes will open to students).
 - A leased unit stays leased. There's no lease end date or "cancel the lease" action yet, so a unit can't become
   available again through the app.
 - Promoting a landlord who owns properties leaves those properties without an editor, because admins
@@ -990,7 +1124,7 @@ the application state machine, offers, and the cost calculator.
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
 | ✅ A1. Admin: list pending landlords; approve or reject; promote to admin      | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
 | ✅ A2. Properties, units, floor plans (create/edit with ownership + tests)     | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
-| A3. Listing state machine + admin review queue with comments                   | ✅ B3. Application schema + state machine + `application_events`                     |
+| ✅ A3. Listing state machine + admin review queue with comments                | ✅ B3. Application schema + state machine + `application_events`                     |
 | A4. GCS uploads (multer memory, type/size checks) for floor plans and photos   | ✅ B4. Landlord review actions (document upload comes with A4)                       |
 | A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
 | A6. Seeded demo listings (`seed:demo`) + saved listings                        | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |
