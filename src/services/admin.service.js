@@ -161,8 +161,11 @@ export async function promoteToAdmin(admin, email) {
 
     // Lock the user's row first: joining or creating a group locks the same
     // row (group.service.js), so a student can't join a group between this
-    // check and the update below.
-    await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id}::uuid FOR UPDATE`;
+    // check and the update below. FOR NO KEY UPDATE (like group.service.js's
+    // lockUser) still makes the two wait for each other, but doesn't block the
+    // FOR KEY SHARE lock a notification insert takes on this row via its foreign
+    // key; FOR UPDATE would, and could deadlock against accept.
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id}::uuid FOR NO KEY UPDATE`;
     const membership = await tx.groupMember.findFirst({
       where: { userId: user.id, group: { status: 'ACTIVE' } },
       select: { group: { select: { name: true, term: true } } },

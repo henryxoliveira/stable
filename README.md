@@ -898,6 +898,7 @@ browser with its own cookies.
 | 147 | Mark one read (form, API, twice), then mark all                                                               | A, B, L          | only my own change; marking twice keeps the first read time                                                                         | ✅ pass (automated)         |
 | 148 | Mark someone else's notification read; a missing id                                                           | A, Lia           | 404; theirs stays unread                                                                                                            | ✅ pass (automated)         |
 | 149 | Bad id, no CSRF token, logged out (anonymous); an admin's page                                                | A, L, admin      | 400 / 403 / redirect to login; the admin's page is empty                                                                            | ✅ pass (automated)         |
+| 150 | A member leaves the group while another member accepts (lined up to hit the old deadlock), ×3                 | A, B, L          | accept 200, leave 200; Ben gets the notice; no 40P01 deadlock, no 500                                                               | ✅ pass (automated)         |
 
 Latest run (local, 2026-11-28): **328 tests, 16 files, all passing.**
 
