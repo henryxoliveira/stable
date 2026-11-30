@@ -108,6 +108,9 @@ only by group members, the listing owner, and admins. PENDING accounts can log i
 
 ## Workflows (server-enforced state machines)
 
+- **Landlord account:** `PENDING → ACTIVE | REJECTED`, decided by an admin (`src/services/admin.service.js`).
+  REJECTED can't log in (same as SUSPENDED). Admins can promote ACTIVE students/landlords to ADMIN.
+  Every decision writes an `account_events` row.
 - **Listing:** `draft → submitted → (changes_requested → submitted)* → approved | rejected`, and `approved → archived`.
   A comment is required for changes_requested. Only approved listings are visible to students and the map.
 - **Roommate group:** per term. Invite by email, accept or decline. One active group per student per term.
@@ -118,7 +121,8 @@ only by group members, the listing owner, and admins. PENDING accounts can log i
   each move, deadline check) live in `src/services/application.workflow.js` and must match the README diagram.
   Group size ≤ unit capacity. One active application per group per unit.
   Offers have a deadline: expire via check-on-read or a scheduled job, and the unit goes back to available.
-  **Accept** = one transaction, locks group → unit → application (`SELECT … FOR UPDATE`): re-check the group is
+  **Accept** = one transaction, locks group → unit → application (`SELECT … FOR UPDATE`), then the applications it
+  closes, all in id order with their status re-read under the lock: re-check the group is
   ready, fits, and the unit is AVAILABLE with an ACTIVE landlord; mark the unit leased; set every other open
   application for the unit, and every other open application from the group, to `CLOSED` (a SYSTEM-only final
   state), each with an event and its notifications (same transaction). Two groups can never hold the same unit.
