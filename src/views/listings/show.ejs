@@ -11,7 +11,7 @@
 %>
 <p><a href="<%= back.href %>">← <%= back.label %></a></p>
 <h1><%= listing.title %>
-  <% if (role !== 'STUDENT') { %><span class="badge status-<%= listing.status.toLowerCase() %>"><%= listing.statusLabel %></span><% } %></h1>
+  <% if (role !== 'STUDENT') { %><span class="badge status-<%= listing.status.toLowerCase() %>"><%= listing.statusLabel %></span><% if (listing.unit.status === 'LEASED') { %> <span class="badge leased">Leased</span><% } %><% } %></h1>
 <p><%= property.name %> · <%= property.address %>, <%= property.city %>, <%= property.state %> <%= property.postalCode %></p>
 
 <% if (errors._form) { %><p class="alert" role="alert"><%= errors._form %></p><% } %>

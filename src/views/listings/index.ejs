@@ -28,7 +28,9 @@
         <li>
           <span>
             <a href="/listings/<%= listing.id %>"><%= listing.title %></a>
-            <span class="badge status-<%= listing.status.toLowerCase() %>"><%= listing.statusLabel %></span><br>
+            <span class="badge status-<%= listing.status.toLowerCase() %>"><%= listing.statusLabel %></span>
+            <%# accept leases the unit but leaves the listing APPROVED, so say it's taken %>
+            <% if (listing.unit.status === 'LEASED') { %><span class="badge leased">Leased</span><% } %><br>
             <span class="muted"><%= listing.property.name %>, <%= listing.unit.label %> ·
               <%= formatCents(listing.unit.rentCents) %> per month<% if (isAdmin) { %> · <%= listing.ownerEmail %><% } %></span>
             <% if (listing.reviewComment) { %><br><span class="review-note">Admin: “<%= listing.reviewComment %>”</span><% } %>

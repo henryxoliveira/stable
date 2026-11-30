@@ -1027,8 +1027,9 @@ browser with its own cookies.
 | 178 | Dashboards, property page, "My listings", an empty student list                                               | S, L, admin      | links and the waiting count shown; a unit without a listing offers "Create a listing"                                               | ✅ pass (automated)         |
 | 179 | Listing rows written straight into the database                                                               | none             | refused: second live listing, bad lease, blank title, return without a comment, submit without a time                               | ✅ pass (automated)         |
 | 180 | A calendar date shown on a page (`formatDateOnly`)                                                            | unit test        | "Sep 1, 2027", never the day before                                                                                                 | ✅ pass (automated)         |
+| 181 | Approved listing whose unit gets leased (as after an accepted offer)                                          | L, admin         | "My listings", the admin list, and the listing page show an extra "Leased" badge; status stays APPROVED                             | ✅ pass (automated)         |
 
-Latest run (local, 2026-11-29): **439 tests, 18 files, all passing.**
+Latest run (local, 2026-11-30): **440 tests, 18 files, all passing.**
 
 ## Security review
 

@@ -1052,6 +1052,27 @@ describe('pages', () => {
     expect(page).not.toContain(`href="/units/${w.unit.id}/listings/new"`);
   });
 
+  it('an approved listing whose unit is leased says "Leased" to the landlord and admins', async () => {
+    const w = await cast();
+    const id = await listingAt('APPROVED', w);
+    const LEASED_BADGE = '<span class="badge leased">Leased</span>';
+    const pages = async () => [
+      (await w.lena.get('/listings')).text,
+      (await w.ada.get('/listings')).text,
+      (await w.lena.get(`/listings/${id}`)).text,
+      (await w.ada.get(`/listings/${id}`)).text,
+    ];
+    for (const page of await pages()) expect(page).not.toContain(LEASED_BADGE);
+
+    // What accept does to the unit (the listing itself stays APPROVED).
+    await prisma.unit.update({ where: { id: w.unit.id }, data: { status: 'LEASED' } });
+    for (const page of await pages()) {
+      expect(page).toContain('Approved</span>');
+      expect(page).toContain(LEASED_BADGE);
+    }
+    expect(await statusOf(id)).toBe('APPROVED');
+  });
+
   it('"My listings" also lists units that have no listing yet', async () => {
     const w = await cast();
     const page = await w.lena.get('/listings');
