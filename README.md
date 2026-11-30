@@ -5,7 +5,7 @@
 A horse's home is its stable. The name is a nod to the SCU Broncos.
 
 - **Public URL:** TODO (Cloud Run URL after first deploy)
-- **Status:** authentication, roommate groups, and the cost calculator are built. Other features are being built in PRs (see [Roadmap](#roadmap)).
+- **Status:** authentication, roommate groups, the cost calculator, admin landlord approval, and landlord properties/units/floor plans are built. Other features are being built in PRs (see [Roadmap](#roadmap)).
 
 > Stable is a student class prototype. It is **not** affiliated with or endorsed by SCU Housing, does not
 > connect to any SCU system, and uses team-seeded listing data (nothing is scraped from Zillow,
@@ -64,18 +64,18 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 | Server-side sessions in Postgres; login required for everything but the allow-list    | ✅     |
 | Role and account-status checks; record-ownership helper                               | ✅     |
 | First-admin seed script (idempotent)                                                  | ✅     |
-| Admin: approve or reject landlord accounts; promote admins                            | ⬜     |
-| Landlord: properties, units, floor plans; listing approval workflow                   | ⬜     |
+| Admin: approve or reject landlord accounts; promote admins                            | ✅     |
+| Landlord: properties, units, floor plans; listing approval workflow                   | 🚧     |
 | Floor plan and photo uploads to Google Cloud Storage                                  | ⬜     |
 | Interactive map (Leaflet + OpenStreetMap), with price, units, and floor plans per pin | ⬜     |
 | Search filters: price per person, distance to campus (haversine), bedrooms            | ⬜     |
 | Saved listings                                                                        | ⬜     |
 | Roommate groups per term (invite by email, accept, decline, transfer, leave, history) | ✅     |
-| Group application lifecycle, document requests, offers with deadlines                 | ⬜     |
-| Offer acceptance with row locking; competing applications auto-closed                 | ⬜     |
+| Group application lifecycle, document requests, offers with deadlines                 | ✅     |
+| Offer acceptance with row locking; competing applications auto-closed                 | ✅     |
 | Cost calculator: per-person rent, utilities, and parking, on- vs. off-campus          | ✅     |
 | Student subleases (same approval and application flow)                                | ⬜     |
-| In-app notifications                                                                  | ⬜     |
+| In-app notifications                                                                  | ✅     |
 | AI lease summary: key terms, risky clauses, pre-filled cost estimate                  | ✅     |
 | Compare saved estimates side by side (cheapest highlighted)                           | ✅     |
 | (Stretch) On-campus room selection with time slots                                    | ⬜     |
@@ -98,7 +98,9 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 | Owns this specific record                | `assertOwnership` / `loadOwned` in `src/middleware/authorize.js`                                |
 | Can't self-register as admin             | zod enum in `src/validation/auth.schemas.js` **and** a guard in `src/services/auth.service.js`  |
 | Unapproved listings hidden from students | Prisma `where` filter in the listing service (TODO)                                             |
+| Property, unit, floor plan: owner only   | `assertCanEdit()` in `src/services/property.service.js` (404 others; admins view, 403 on edit)  |
 | Group page/actions: member or invitee    | `loadAccess()` in `src/services/group.service.js` (404 for anyone else; admins may view)        |
+| Approve/reject landlords; promote admins | `requireRole('ADMIN')`; `src/services/admin.service.js` re-checks the status inside the UPDATE  |
 | Group owner-only actions                 | `requireOwner()` in `src/services/group.service.js` (403 for members and invitees)              |
 | Cost estimate: only its owner            | every query in `src/services/costEstimate.service.js` filters by `userId` (404 for anyone else) |
 
@@ -111,6 +113,31 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 - Any request for a record the user isn't allowed to see returns **404**, so the response doesn't reveal that
   the record exists. When the user can see a record but not perform an action, the response is **403**.
   The data itself is never returned.
+
+## Properties, units, and floor plans
+
+A landlord sets these up from **Properties** on their dashboard (`/properties`). Pending landlords can do
+this too, so they're ready when an admin approves them; they just can't publish listings yet.
+
+- A **property** is a building or house: name, street address, city, state, ZIP, an optional map location
+  (latitude and longitude, both or neither), and a description.
+- A **unit** is one rentable place in a property: a label (unique within the property), bedrooms (0 for a
+  studio), **beds** (how many people it fits, 1 to 16, the same as the largest roommate group), bathrooms
+  in half steps, optional square feet, and monthly **rent, utilities, and parking** for the whole unit.
+  Every unit starts `AVAILABLE`. Only accepting an offer (B5) will mark it `LEASED`.
+- A **floor plan** belongs to a unit: a name (unique within the unit), optional square feet, and notes. The
+  image upload comes with Cloud Storage uploads (A4).
+- **Money** is typed in dollars (`2400`, `2400.50`, or `$2,400.50`) and stored as integer cents (`240050`),
+  parsed from the text in `src/utils/money.js` (shared with the cost calculator) so no floating-point rounding is involved. Amounts over
+  $100,000, negative amounts, and more than two digits of cents are refused.
+- **Who can do what:** the owner can create and edit. Another landlord gets **404** on every page and
+  action (they can't tell it exists), and their list only ever loads their own rows (the filter is in the
+  query). Admins can view every property, with the owner's email, but get **403** on edits. Students get
+  **403** on every property route.
+- The database backs up the form rules with CHECK constraints (beds 1 to 16, cents ≥ 0, valid coordinates,
+  latitude and longitude set together) and unique indexes for unit labels and floor plan names.
+- Code: `src/services/property.service.js`, `src/controllers/properties.controller.js`,
+  `src/validation/property.schemas.js`, views in `src/views/properties/`, `units/`, and `floor-plans/`.
 
 ## Workflows
 
@@ -212,23 +239,32 @@ stateDiagram-v2
     submitted --> withdrawn: group withdraws
     docs_requested --> withdrawn: group withdraws
     under_review --> withdrawn: group withdraws
+    submitted --> closed: system closes it (unit leased, or group placed elsewhere)
+    docs_requested --> closed: system closes it (unit leased, or group placed elsewhere)
+    under_review --> closed: system closes it (unit leased, or group placed elsewhere)
+    offered --> closed: system closes it (unit leased, or group placed elsewhere)
     accepted --> [*]
     declined --> [*]
     expired --> [*]
     rejected --> [*]
     withdrawn --> [*]
+    closed --> [*]
 ```
 
 **Where these rules live.** The states, the allowed moves, and who may make each move are written down in one
 file: `src/services/application.workflow.js`. It has no database and doesn't read the clock (the current time is
-passed in), so every rule can be tested on its own. The database, pages, and buttons will use this file in the
-next B3 PR.
+passed in), so every rule can be tested on its own. `src/services/application.service.js` uses it for every status
+change: it adds the database, the locks, and the history, but never its own copy of the rules.
 
 - In the code, states are written in capitals (`DOCS_REQUESTED`). The diagram above uses lowercase to stay readable.
   Pages show friendly names such as "Documents requested".
 - Each move has exactly one kind of actor: a **group member**, the **listing owner** (landlord), or the
-  **system** (only for expiring an offer). A move by the wrong person is refused.
-- Finished applications (accepted, declined, expired, rejected, withdrawn) can't change any more.
+  **system** (expiring an offer, or closing other applications when a group accepts). A move by the wrong
+  person is refused.
+- Finished applications (accepted, declined, expired, rejected, withdrawn, closed) can't change any more.
+- **Closed** means the system closed it: when a group accepts an offer, every other open application for that
+  unit is closed ("This unit was leased to another group"), and so is every other open application from that
+  group ("Your group accepted another place"), because a group can't lease two places.
 - Once an offer is made, the group can accept or decline, but not withdraw.
 - **Deadline:** an offer counts as expired at the exact deadline time. Accepting needs the deadline and the
   current time to be checked; if they are missing or not valid dates, the move is refused, so later code can't skip the check.
@@ -245,6 +281,27 @@ Rules:
   unit leased and closes every other open application for that unit, notifying each group. Two groups can
   never both hold the same unit.
 - Every state change writes an `application_events` row (who, what, when, comment).
+
+### Notifications (B6 part 1)
+
+Each notification is written **in the same transaction** as the event that causes it, so it exists exactly when
+the event does. Nobody is notified about their own action. There is no email.
+
+| What happened                                                         | Who is notified                                                                    |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| A group applies                                                       | The unit's landlord                                                                |
+| Landlord requests documents, starts review, offers, rescinds, rejects | Each member of the group (the offer shows its deadline)                            |
+| Group sends documents, withdraws, or declines an offer                | The landlord                                                                       |
+| A group accepts an offer                                              | The landlord, and the group's other members                                        |
+| Accepting closes another application                                  | That group's members, with the reason; and its landlord if it was for another unit |
+| An offer expires                                                      | Each member of the group, and the landlord                                         |
+| A student is invited to a group                                       | The invited student, if an account with that email already exists                  |
+
+Comments are included in the message, quoted. The header shows an unread count. `/notifications` lists the
+latest 100, newest first, with "Mark read" and "Mark all as read". Every query filters on the logged-in user,
+so someone else's notification is a 404. Links are always paths on this site (one `/`, never `//` or a full
+URL), checked in code and by a CHECK constraint. Messages are always shown escaped, since they can contain
+user comments.
 
 ### D. On-campus room selection (stretch goal)
 
@@ -274,7 +331,8 @@ Each estimate is private to the student who made it.
   uses the group's size. Only accepted members can link a group. If the student later leaves the group,
   the estimate says "Linked group no longer available" and hides the group's details.
 - **Results are worked out fresh** every time an estimate is opened. Only the inputs are saved.
-- Code: the math is in `src/services/cost.service.js` (no database, so it is easy to test). Saving and
+- Code: the math is in `src/services/cost.service.js` (no database, so it is easy to test). Typed amounts are
+  parsed by `src/utils/money.js`, the same parser the unit forms use, so both accept and refuse the same input. Saving and
   loading is in `src/services/costEstimate.service.js`.
 
 ### Comparing estimates
@@ -322,7 +380,8 @@ strict JSON schema), but AI models can still make mistakes. So the server checks
   text, the AI's full answer, or the key.
 
 **Upload rules.** PDF only (the file must really start with `%PDF`, whatever its name), at most 5 MB, one file.
-A student can make **5 summaries per hour**; rejected files don't count. The upload is sent with a small script
+A student can make **5 summaries per hour**; rejected files don't count. Over the limit, the upload is
+refused (429) before the file is even read. The upload is sent with a small script
 (`src/public/js/lease-upload.js`) that adds the CSRF token as a header; without JavaScript, the page explains
 that the upload needs it.
 
@@ -346,7 +405,21 @@ the first admin exist?
 3. The script is **idempotent**. If that email already belongs to an admin, it changes nothing (it doesn't
    even reset the password). If the email belongs to a non-admin, it refuses and exits with an error rather
    than silently promoting someone.
-4. From then on, admins approve landlords and can promote other users to admin from inside the app (TODO).
+4. From then on, admins work from **Accounts** (`/admin/accounts`, linked from the admin dashboard):
+   - **Approve** a pending landlord: `PENDING → ACTIVE`. They can publish listings on their next request,
+     without logging in again (`loadUser` re-reads the account every request).
+   - **Reject** a pending landlord, with an optional reason: `PENDING → REJECTED`. A rejected landlord can't
+     log in, and any session they still have is dropped on their next request.
+   - **Promote** an active student or landlord to admin by email. Pending, suspended, and rejected accounts
+     can't be promoted, so an unapproved landlord can't skip the queue. A student who is in an active
+     roommate group (as owner or member) can't be promoted either (`409 IN_ROOMMATE_GROUP`): admins get 403
+     on group actions, so they could never leave or hand off the group. They leave it first, then get promoted.
+     Pending invitations don't block promotion: they are cancelled in the same transaction, with a line in
+     each group's history, so the inviting group can still become ready.
+   - Each decision is one transaction: an `UPDATE … WHERE status = 'PENDING'` (or `role`/`status` for
+     promotion) plus an `account_events` audit row. If two admins decide the same landlord at once, the
+     second update matches no rows and gets `409 NOT_PENDING`, so only one decision is ever recorded.
+   - Code: `src/services/admin.service.js`, `src/controllers/admin.controller.js`, `src/views/admin/accounts.ejs`.
 
 ## Architecture
 
@@ -408,47 +481,85 @@ middleware steps are already in place.
 8. `requireLogin`: everything after this needs a logged-in user (401 JSON or redirect to `/login`).
 9. Protected routes, then the 404 handler and the central error handler.
 
-**1. Student A submits an application** with `POST /api/listings/:listingId/applications { groupId, unitId }` (TODO):
+**1. Student A applies for the group** with `POST /api/units/:unitId/applications { groupId }` (the page form posts
+to `/units/:unitId/apply`). Listings don't exist yet (A3), so students apply to a unit by link for now:
 
 1. **Route:** `protected.routes.js` → `requireRole('STUDENT')`.
-2. **Validation:** `validate(applySchema)` checks the UUIDs with zod. Bad input gets a 400 `VALIDATION_ERROR`.
-3. **Controller:** passes `req.user` and `req.valid` to `applicationService.submit()`.
-4. **Authorization (service):** loads the group and checks that the user is an accepted member (otherwise 404).
-   Loads the unit through an _approved_ listing (otherwise 404).
-5. **Business rules:** the group is ready (all members accepted), group size ≤ unit capacity, the unit is available,
-   and there's no other active application from this group for this unit. A failure returns 409 with a specific code.
-6. **Transaction:** inserts the `applications` row (`submitted`) and the `application_events` row
-   (`actor=A, from=null, to=submitted`), plus a notification for the listing owner.
+2. **Validation:** `validate(unitIdParams)` and `validate(applyBody)` check the ids with zod. Bad input gets a 400
+   `VALIDATION_ERROR`.
+3. **Controller:** `applications.controller.js` passes `req.user` and `req.valid` to `applicationService.apply()`.
+4. **Transaction, with locks in a fixed order (group row, then unit row):**
+   - Lock the group row and check that the student is an accepted member (otherwise 404). Two members clicking
+     "apply" at the same moment run one after the other, so only one application is created.
+   - Lock the unit row, so the unit can't be marked leased halfway through.
+   - The unit's landlord must be ACTIVE (otherwise 404). _TODO (A3): require an approved listing instead._
+5. **Business rules**, each failure a 409 with its own code: the group is ready (`isReady`: nobody still invited),
+   it fits the unit (`groupFitsUnit`: beds, or bedrooms), the unit is AVAILABLE, and the group has no other open
+   application for this unit. `canTransition(null, SUBMITTED, GROUP_MEMBER)` must agree.
+6. **Writes:** the `applications` row (`SUBMITTED`, with the group size that was checked) and its first
+   `application_events` row (`actor = A, from = null, to = SUBMITTED`), in the same transaction.
 7. **Response:** 201 with the application JSON.
 
-**2. The landlord requests documents, reviews, and makes an offer** (TODO): each action is `POST /api/applications/:id/<action>`.
-The service loads the application, checks that `listing.ownerId === req.user.id` (otherwise 404), checks that
-the transition is legal for the current state (otherwise 409), updates the state, writes an event, and notifies
-the group. An offer stores `offerExpiresAt`.
+**2. The landlord and the group move it along**, each with `POST /api/applications/:id/<move>` (or the buttons on
+the pages, which come from `allowedMoves()`):
 
-**3. Student B (same group) accepts** with `POST /api/applications/:id/accept` (TODO):
+| Move                | Who      | Notes                                                                      |
+| ------------------- | -------- | -------------------------------------------------------------------------- |
+| `request-documents` | landlord | Comment required (which documents)                                         |
+| `send-documents`    | group    | Comment required (e.g. "Sent pay stubs by email"); file upload comes later |
+| `start-review`      | landlord |                                                                            |
+| `offer`             | landlord | Deadline in the future, at most 14 days away; one open offer per unit      |
+| `rescind`           | landlord | Back to "Under review"                                                     |
+| `reject`            | landlord | Optional reason                                                            |
+| `withdraw`          | group    | Optional comment                                                           |
+| `decline`           | group    | Declines an offer; optional comment                                        |
 
-1. Authorization: the user is a member of the application's group (otherwise 404).
-2. `prisma.$transaction(async (tx) => { … })`:
-   - `SELECT … FROM units WHERE id = $1 FOR UPDATE`: locks the unit row, so a concurrent accept for
-     the same unit waits here.
-   - Re-reads the application inside the transaction. It must still be `offered`, and `now < offerExpiresAt`
-     (otherwise it is marked `expired` and the request gets a 409).
-   - Unit status: `available` → `leased`.
-   - The application becomes `accepted`, with an event row.
-   - Every _other_ open application for that unit is marked `rejected` (reason: "unit leased"), with
-     event rows and notifications.
-3. The commit releases the lock. The second request then sees `leased` and fails cleanly. **Two groups can never both hold the unit.**
-4. Response: 200 with the updated application.
+For each move the service: expires the offer first if its deadline has passed; locks the application row (for
+`offer`, the unit row first, then the application); checks who the user is (a group member, or the owner of the
+unit's property; anyone else gets 404, an admin gets 403); asks `canTransition()` (the wrong person gets 403, an
+illegal move 409 with the workflow's plain-English reason); then updates the status and writes the event in one
+transaction. Landlord moves need an ACTIVE account.
+
+**Offer expiry:** whenever applications are read, and before every move, an offer past its deadline becomes
+`EXPIRED` with a `SYSTEM` event. Exactly at the deadline counts as expired. The update only matches an offer that
+is still open, so two reads at the same moment write only one event.
+
+**3. Student B (same group) accepts the offer** with `POST /api/applications/:id/accept` (or the "Accept offer"
+button). Only students reach this route; landlords and admins get 403.
+
+1. **Expire first:** if the offer's deadline has passed, it becomes `EXPIRED` (in its own transaction, so it
+   stays expired) and the request gets 409. Exactly at the deadline counts as passed.
+2. **One transaction, with locks in this order: group row → unit row → application row.** It's the same order as
+   applying (group → unit) and making an offer (unit → application), so no two requests can wait on each other in
+   a circle. The student must be an accepted member of the group (otherwise 404).
+3. **Ask the rules:** `canTransition(OFFERED, ACCEPTED, GROUP_MEMBER, { offerExpiresAt, now })`. If the offer was
+   rescinded, declined, or accepted a moment earlier, this refuses with a 409.
+4. **Re-check what may have changed since the group applied**, each a 409: the group is still ready (nobody
+   still invited), it still fits the unit, the unit is still `AVAILABLE`, and the landlord is still ACTIVE.
+5. **Write:** the unit becomes `LEASED`, the application `ACCEPTED`, with an event for the student.
+6. **Close what's now impossible**, each with a `SYSTEM` event: every other open application for this unit ("This
+   unit was leased to another group"), and every other open application from this group ("Your group accepted
+   another place"). Each close goes through `canTransition(…, CLOSED, SYSTEM)`. Those rows are locked first, all
+   at once in id order (`SELECT … ORDER BY id FOR UPDATE`), and their status is read under the lock. So two
+   accepts that close the same rows can't deadlock, and an application that was just withdrawn or rejected is
+   left as it is instead of being overwritten. The notifications (landlord,
+   the rest of the group, each closed group) are written here too, in the same transaction.
+7. **Commit.** A second accept for the same unit waits on the unit lock, then finds the unit leased (or its own
+   application closed) and gets a clean 409. **Two groups can never both hold the unit.** A group that has
+   accepted a place can't open new applications (409 `GROUP_ALREADY_PLACED`).
+8. **Response:** 200 with the accepted application and how many others were closed.
 
 ## Data model
 
-**Implemented now** (`prisma/schema.prisma`, migrations `20261102000000_init`, `20261110030323_roommate_groups`, and `20261124073118_cost_estimates`):
+**Implemented now** (`prisma/schema.prisma`, migrations `20261102000000_init`, `20261110030323_roommate_groups`,
+`20261124073118_cost_estimates`, `20261125024115_admin_account_decisions`, `20261125025154_properties_units_floor_plans`,
+`20261125074417_lease_summaries`, `20261126065226_applications`, `20261126075425_application_closed`, and `20261126180000_notifications`):
 
-| Table     | Columns                                                                                                                                                                 | Notes                        |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `users`   | `id` (uuid), `email` (unique, lowercased), `password_hash` (argon2id), `role` (STUDENT/LANDLORD/ADMIN), `status` (ACTIVE/PENDING/SUSPENDED), `created_at`, `updated_at` |                              |
-| `session` | `sid`, `sess` (json), `expire`                                                                                                                                          | Managed by connect-pg-simple |
+| Table            | Columns                                                                                                                                                                          | Notes                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `users`          | `id` (uuid), `email` (unique, lowercased), `password_hash` (argon2id), `role` (STUDENT/LANDLORD/ADMIN), `status` (ACTIVE/PENDING/SUSPENDED/REJECTED), `created_at`, `updated_at` |                                          |
+| `account_events` | `id`, `actor_id` → users (the admin), `target_user_id` → users, `type` (LANDLORD_APPROVED, LANDLORD_REJECTED, PROMOTED_TO_ADMIN), `comment`, `detail` (jsonb), `created_at`      | Append-only audit log of admin decisions |
+| `session`        | `sid`, `sess` (json), `expire`                                                                                                                                                   | Managed by connect-pg-simple             |
 
 | Table               | Columns                                                                                                                                                                                            | Notes                                                                                |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -457,14 +568,25 @@ the group. An offer stores `offerExpiresAt`.
 | `group_invitations` | `id`, `group_id`, `email` (lowercased), `status` (PENDING/ACCEPTED/DECLINED/CANCELLED), `invited_by_id`, `created_at`, `responded_at`                                                              | Tied to an email, not a user. Unique `(group_id, email)`; index `(email, status)`    |
 | `group_events`      | `id`, `group_id`, `actor_id` → users, `type` (CREATED, INVITED, INVITE_CANCELLED, INVITE_ACCEPTED, INVITE_DECLINED, OWNERSHIP_TRANSFERRED, MEMBER_LEFT, DISBANDED), `detail` (jsonb), `created_at` | Append-only audit log                                                                |
 
+| Table         | Columns                                                                                                                                                                                                  | Notes                                                              |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `properties`  | `id`, `owner_id` → users, `name`, `address`, `city`, `state` (default CA), `postal_code`, `latitude`, `longitude` (both or neither), `description`, `created_at`, `updated_at`                           | Index on `owner_id`                                                |
+| `units`       | `id`, `property_id` → properties, `label`, `bedrooms`, `beds` (1–16), `bathrooms` (half steps), `square_feet`, `rent_cents`, `utilities_cents`, `parking_cents`, `status` (AVAILABLE/LEASED), timestamps | Unique `(property_id, label)`; CHECKs on ranges and cents ≥ 0      |
+| `floor_plans` | `id`, `unit_id` → units, `name`, `square_feet`, `notes`, timestamps                                                                                                                                      | Unique `(unit_id, name)`. The image file arrives with uploads (A4) |
+
 ```mermaid
 erDiagram
+    users ||--o{ properties : owns
+    properties ||--o{ units : has
+    units ||--o{ floor_plans : has
     users ||--o{ roommate_groups : owns
     roommate_groups ||--o{ group_members : has
     users ||--o{ group_members : "is"
     roommate_groups ||--o{ group_invitations : "invites (by email)"
     roommate_groups ||--o{ group_events : "audit log"
     users ||--o{ group_events : "actor"
+    users ||--o{ account_events : "admin decided"
+    users ||--o{ account_events : "decision about"
 ```
 
 | Table            | Columns                                                                                                                                                                                                                                                                             | Notes                                                                                                         |
@@ -486,6 +608,39 @@ erDiagram
     roommate_groups |o--o{ cost_estimates : "linked to (optional)"
 ```
 
+**Group applications** (migrations `20261126065226_applications` and `20261126075425_application_closed`, which
+adds the `CLOSED` status):
+
+| Table                | Columns                                                                                                                                             | Notes                                                                                      |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `applications`       | `id`, `group_id` → roommate_groups, `unit_id` → units, `status`, `group_size`, `offer_expires_at`, `created_at`, `updated_at`                       | One group's application for one unit. An OFFERED application must have a deadline (CHECK). |
+| `application_events` | `id`, `application_id` → applications, `actor_id` → users (empty for the system), `actor_type`, `from_status`, `to_status`, `comment`, `created_at` | Append-only history: every status change, who made it, and why.                            |
+
+Statuses are the ones in Workflow C, written in capitals (`SUBMITTED`, `DOCS_REQUESTED`, …). `actor_type` is
+`GROUP_MEMBER`, `LISTING_OWNER`, or `SYSTEM` (an offer expiring). `group_size` is the number of accepted members when
+the group applied, which is the size checked against the unit.
+
+```mermaid
+erDiagram
+    roommate_groups ||--o{ applications : submits
+    units ||--o{ applications : "applied to"
+    applications ||--o{ application_events : "history"
+    users |o--o{ application_events : "made the move"
+```
+
+**Notifications** (migration `20261126180000_notifications`):
+
+| Table           | Columns                                                                                                                              | Notes                                                                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `notifications` | `id`, `user_id` → users, `type`, `message` (plain English), `link` (a path on this site), `read_at` (empty until read), `created_at` | Only the user can read or mark it. Deleted with the user. Indexes `(user_id, created_at)` and `(user_id, read_at)`. CHECK: `link` is an internal path. |
+
+```mermaid
+erDiagram
+    users ||--o{ notifications : receives
+```
+
+**AI lease summaries** (migration `20261125074417_lease_summaries`):
+
 | Table             | Columns                                                                                                       | Notes                                                                                                    |
 | ----------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `lease_summaries` | `id`, `user_id` → users, `original_filename`, `terms` (json), `flagged_clauses` (json), `model`, `created_at` | The checked AI summary of one lease (migration `20261125074417_lease_summaries`). The PDF is not stored. |
@@ -497,24 +652,15 @@ If a user is deleted, their lease summaries are deleted too. Money inside `terms
 
 ```mermaid
 erDiagram
-    users ||--o{ properties : owns
-    properties ||--o{ units : has
-    units ||--o{ floor_plans : has
     units ||--o{ listings : "listed as"
     users ||--o{ listings : owns
     listings ||--o{ listing_reviews : "admin comments"
     listings ||--o{ photos : has
     users ||--o{ saved_listings : saves
-    roommate_groups ||--o{ applications : submits
-    units ||--o{ applications : "applied to"
-    applications ||--o{ application_events : "audit log"
     applications ||--o{ application_documents : has
-    users ||--o{ notifications : receives
 ```
 
-Key fields (planned): `properties(lat, lng, address)`, `units(bedrooms, beds, rent_cents, utilities_cents,
-parking_cents, status available|leased)`, `listings(status, kind off_campus|on_campus|sublease, owner_id)`,
-`applications(status, offer_expires_at)`, `application_events(actor_id, from_status, to_status, comment, created_at)`.
+Key fields (planned): `listings(status, kind off_campus|on_campus|sublease, owner_id)`.
 Money is stored in integer cents.
 
 ## Local setup
@@ -751,27 +897,106 @@ browser with its own cookies.
 | 71  | Offer deadline: 1 ms before, exactly at, and 1 ms after                                                       | unit test        | accept works only before it; at the deadline it's expired                                                                           | ✅ pass (automated)         |
 | 72  | Accept or expire an offer without passing the deadline                                                        | unit test        | refused (`MISSING_DEADLINE`), so the check can't be skipped                                                                         | ✅ pass (automated)         |
 | 73  | Group size vs. unit: equal, one too many, beds vs. bedrooms, 1 and 16 people, bad sizes                       | unit test        | fits only when size ≤ beds (or bedrooms if no beds)                                                                                 | ✅ pass (automated)         |
-| 74  | Upload a lease PDF; the fake AI returns good terms                                                            | student          | 201; checked terms saved (no PDF); page shows rent and clauses                                                                      | ✅ pass (automated)         |
-| 75  | Fake AI refuses, is cut off, sends plain text, has the wrong basic shape, or the PDF is unreadable            | student          | friendly 502 with a cost-calculator link; nothing saved                                                                             | ✅ pass (automated)         |
-| 76  | Bad API key (401), Anthropic's rate limit, an outage, or a network problem                                    | student          | 503 "temporarily unavailable"; nothing saved                                                                                        | ✅ pass (automated)         |
-| 77  | Upload a non-PDF named `.pdf`, a file over 5 MB, no file, or no CSRF header                                   | student          | 400 / 413 / 400 / 403; the AI is never called                                                                                       | ✅ pass (automated)         |
-| 78  | Prompt injection: a tricky file name, and HTML plus instructions inside the AI's answer                       | student          | only the PDF is sent; answer shown escaped; rent unchanged                                                                          | ✅ pass (automated)         |
-| 79  | Create estimate from this lease                                                                               | student          | form pre-filled (blank where unknown); saved only when submitted                                                                    | ✅ pass (automated)         |
-| 80  | Another student pre-fills from, opens, or deletes my lease summary                                            | A, S             | 404; my summary is still there                                                                                                      | ✅ pass (automated)         |
-| 81  | Landlord, admin, and logged-out visitor open lease pages                                                      | L, admin, anon   | 403 / 403 / sent to `/login` (API: 401)                                                                                             | ✅ pass (automated)         |
-| 82  | Six summaries in one hour (after one rejected file); then another student uploads                             | A, S             | 5 succeed, the 6th gets 429; the other student isn't blocked                                                                        | ✅ pass (automated)         |
-| 83  | AI turned off (no `ANTHROPIC_API_KEY`)                                                                        | student          | upload hidden, note shown, upload gets 503; costs still work                                                                        | ✅ pass (automated)         |
-| 84  | Which AI client the app uses during tests                                                                     | unit test        | none (null), so tests can never call the real API                                                                                   | ✅ pass (automated)         |
-| 85  | Checking the AI's answer: good, all-null, and bad or partial values                                           | unit test        | cents and real dates kept; anything wrong rejected                                                                                  | ✅ pass (automated)         |
-| 86  | Compare math: per-person split, cheapest, lowest lease total, ties                                            | unit test        | right totals; both kinds of cheapest marked correctly                                                                               | ✅ pass (automated)         |
-| 87  | Compare page: my estimates, someone else's, one estimate, a duplicate, 17 people                              | A, S             | 200 with highlight / 404 / 400 / 400 / 400                                                                                          | ✅ pass (automated)         |
-| 88  | Owner deletes a lease summary                                                                                 | student          | gone; opening it again gives 404                                                                                                    | ✅ pass (automated)         |
-| 89  | The test lease's exact late-fee wording, plus one parking amount written as a sentence                        | student          | saved; late fee kept as text; parking shown as "couldn't be read"                                                                   | ✅ pass (automated)         |
-| 90  | One bad field (rent, deposit, date, note, subletting) in the AI's answer                                      | unit test        | only that field becomes null and is listed; the rest is kept                                                                        | ✅ pass (automated)         |
-| 91  | Server log when an answer fails a check, or the AI errors                                                     | unit test        | field paths, messages, status only; no lease text, answer, or key                                                                   | ✅ pass (automated)         |
-| 92  | Estimate linked to a group with 1 member, and with 2 members                                                  | A, B             | "1 member now" / "2 members now"                                                                                                    | ✅ pass (automated)         |
+| 74  | Landlord registers; admin sees them in the queue (students never do)                                          | L, S, admin      | listed on the page, API, and dashboard count; no hash in JSON                                                                       | ✅ pass (automated)         |
+| 75  | Admin approves; the landlord's existing session submits a listing                                             | L, admin         | ACTIVE; 403 `ACCOUNT_PENDING` → 501 stub; 1 audit event                                                                             | ✅ pass (automated)         |
+| 76  | Admin rejects with a reason                                                                                   | L, admin         | REJECTED; session 401; login 401; reason saved and shown                                                                            | ✅ pass (automated)         |
+| 77  | Reject with a blank reason                                                                                    | L, admin         | saved as no reason (`null`)                                                                                                         | ✅ pass (automated)         |
+| 78  | Approve, then reject or approve again                                                                         | L, admin         | 409 `NOT_PENDING`; still ACTIVE; 1 audit event                                                                                      | ✅ pass (automated)         |
+| 79  | Race ×5: two admins approve and reject the same landlord at once                                              | 2 admins         | one 200, one 409; status matches the winner; 1 audit event                                                                          | ✅ pass (automated)         |
+| 80  | Approve a student, reject an unknown id, malformed id                                                         | admin            | 404 / 404 / 400; nothing changes                                                                                                    | ✅ pass (automated)         |
+| 81  | Reject reason over 500 characters (HTML form)                                                                 | admin            | 400, error shown on the page; still PENDING                                                                                         | ✅ pass (automated)         |
+| 82  | Promote a student (form, email typed with spaces and capitals)                                                | S, admin         | ADMIN; their open session gets the admin dashboard (200)                                                                            | ✅ pass (automated)         |
+| 83  | Promote an approved landlord                                                                                  | admin            | ADMIN; audit `detail.fromRole = LANDLORD`                                                                                           | ✅ pass (automated)         |
+| 84  | Promote unknown email, an admin, a pending landlord, a suspended student                                      | admin            | 404 / 409 `ALREADY_ADMIN` / 409 / 409 `ACCOUNT_NOT_ACTIVE`                                                                          | ✅ pass (automated)         |
+| 85  | Promote form with a bad email, then an unknown one                                                            | admin            | 400 and 404, message on the page, typed email kept                                                                                  | ✅ pass (automated)         |
+| 86  | Student, pending landlord (on themselves), approved landlord use any admin route                              | S, L, L2         | 403 on every page, API, and action; no changes or events                                                                            | ✅ pass (automated)         |
+| 87  | Anonymous admin page / API; admin POST without a CSRF token                                                   | anonymous, admin | 302 → `/login` / 401; 403 and nothing changes                                                                                       | ✅ pass (automated)         |
+| 88  | Promote a group owner and a group member; then each leaves and is promoted                                    | A, B, admin      | 409 `IN_ROOMMATE_GROUP` (no change, no event); then 200 each                                                                        | ✅ pass (automated)         |
+| 89  | Race ×5: student accepts a group invite while an admin promotes them                                          | A, B, admin      | accept 200 + promote 409, or promote 200 + accept 403                                                                               | ✅ pass (automated)         |
+| 90  | Pending landlord adds a property, a unit, and a floor plan through the forms                                  | L                | 302s; all three on the property page                                                                                                | ✅ pass (automated)         |
+| 91  | Saved values: state `ca`, rent `$2,400.50`, blank utilities                                                   | L                | `CA`; 240050 cents; 0; unit AVAILABLE                                                                                               | ✅ pass (automated)         |
+| 92  | Owner edits all three; clears optional boxes                                                                  | L                | saved; cleared fields become null; money shown in dollars                                                                           | ✅ pass (automated)         |
+| 93  | Duplicate unit label / floor plan name (same place vs. another one)                                           | L                | 409 `UNIT_LABEL_TAKEN` / `FLOOR_PLAN_NAME_TAKEN`; else ok                                                                           | ✅ pass (automated)         |
+| 94  | Log in again and read the property (persistence)                                                              | L                | same data, rent still 240050                                                                                                        | ✅ pass (automated)         |
+| 95  | Property: blank fields, bad ZIP/state, half a location, coordinates out of range                              | L                | 400 with the right field; nothing saved                                                                                             | ✅ pass (automated)         |
+| 96  | Unit: beds 0/17/2.5, bedrooms "two", 1.3 baths, rent blank/negative/over $100k/`24,00`                        | L                | 400 with the right field; nothing saved                                                                                             | ✅ pass (automated)         |
+| 97  | Studio (0 bedrooms, 1 bed), JSON numbers; HTML form with beds 40                                              | L                | 201; form re-shown with the error and typed values                                                                                  | ✅ pass (automated)         |
+| 98  | Malformed and unknown ids                                                                                     | L                | 400 / 404                                                                                                                           | ✅ pass (automated)         |
+| 99  | Another landlord opens or changes any of it                                                                   | L, L2            | 404 on every page and action; their list is empty                                                                                   | ✅ pass (automated)         |
+| 100 | Student uses any property route                                                                               | L, S             | 403 everywhere; nothing changes                                                                                                     | ✅ pass (automated)         |
+| 101 | Admin views all properties, then tries every edit                                                             | L, L2, admin     | 200 with owner email; 403 on every edit; nothing changes                                                                            | ✅ pass (automated)         |
+| 102 | Anonymous access; landlord POST without a CSRF token                                                          | anonymous, L     | 302 → `/login` / 401; 403 and nothing saved                                                                                         | ✅ pass (automated)         |
+| 103 | Money parser and formatter (`src/utils/money.js`)                                                             | unit test        | exact cents; bad input refused; `$2,400.50` formatting                                                                              | ✅ pass (automated)         |
+| 104 | Student promoted after the role check but before the group service locks their row (accept, create group)     | A, B, admin      | 403; no membership; invite still pending                                                                                            | ✅ pass (automated)         |
+| 105 | Promote a student with pending invites from two groups                                                        | A, C, B, admin   | ADMIN; both invites CANCELLED; both groups ready; history line names the reason                                                     | ✅ pass (automated)         |
+| 106 | Apply → request documents → send documents → review → offer → decline                                         | A, B, L          | each move works; 6 event rows with actor, from/to status, and comment                                                               | ✅ pass (automated)         |
+| 107 | Pages: the group's applications and history; the landlord's incoming list with buttons                        | A, L             | buttons match `allowedMoves()` for each person and status                                                                           | ✅ pass (automated)         |
+| 108 | Apply and reject through the HTML forms, then apply again                                                     | A, L             | redirects to the right page; a finished application doesn't block a new one                                                         | ✅ pass (automated)         |
+| 109 | Apply as a non-member; group not ready; group too big; unit leased                                            | S, A             | 404 / 409 `GROUP_NOT_READY` / 409 `GROUP_TOO_BIG` / 409 `UNIT_NOT_AVAILABLE`                                                        | ✅ pass (automated)         |
+| 110 | Apply to a pending landlord's unit or a missing unit                                                          | A                | 404                                                                                                                                 | ✅ pass (automated)         |
+| 111 | Apply twice for the same unit; withdraw; apply again                                                          | A, B             | 409 `ALREADY_APPLIED`, then 201                                                                                                     | ✅ pass (automated)         |
+| 112 | Race ×10: two members apply at the same moment                                                                | A, B             | exactly one 201 and one 409 each time; one application                                                                              | ✅ pass (automated)         |
+| 113 | Second offer on the same unit; rescind; offer again                                                           | L, C             | 409 `UNIT_HAS_OPEN_OFFER`, then the new offer works                                                                                 | ✅ pass (automated)         |
+| 114 | Offer deadline in the past, over 14 days, both or neither given, malformed                                    | L                | 400                                                                                                                                 | ✅ pass (automated)         |
+| 115 | Illegal moves (offer before review; "start review" on an offer)                                               | L                | 409 with the workflow's reason; nothing changes                                                                                     | ✅ pass (automated)         |
+| 116 | Offer expiry: 1 ms before, exactly at, and after the deadline                                                 | unit test        | expires exactly at the deadline; one `SYSTEM` event, only once                                                                      | ✅ pass (automated)         |
+| 117 | Past deadline, then four reads at the same moment; decline after it expired                                   | A, B, L          | `EXPIRED` with exactly one event; decline gets 409                                                                                  | ✅ pass (automated)         |
+| 118 | Outsider student and another landlord on someone else's application                                           | S, L2            | 404 on every page and move; nothing changes                                                                                         | ✅ pass (automated)         |
+| 119 | Student on landlord moves; landlord on group moves; wrong actor past the routes                               | A, L             | 403                                                                                                                                 | ✅ pass (automated)         |
+| 120 | Admin views and tries to act; pending landlord acts; logged-out visitor                                       | admin, P, anon   | admin 200 to view, 403 to act; `ACCOUNT_PENDING`; `/login` (API 401)                                                                | ✅ pass (automated)         |
+| 121 | Bad ids, missing or too-long comments, bad group id                                                           | A, L             | 400; nothing changes                                                                                                                | ✅ pass (automated)         |
+| 122 | Insert an OFFERED application without a deadline straight into the database                                   | unit test        | database refuses it (CHECK constraint)                                                                                              | ✅ pass (automated)         |
+| 123 | Group X's offer passes its deadline unread; the landlord offers the same unit to group Y                      | L, A, C          | Y's offer works; X becomes `EXPIRED` with exactly one `SYSTEM` event                                                                | ✅ pass (automated)         |
+| 124 | Accept an offer (API and the page button)                                                                     | A, B             | unit `LEASED`, application `ACCEPTED`, event written; no more buttons                                                               | ✅ pass (automated)         |
+| 125 | Accept closes the unit's other open applications and the group's other open ones                              | A, C, L          | each `CLOSED` with a `SYSTEM` event and its reason; finished ones untouched                                                         | ✅ pass (automated)         |
+| 126 | A group that accepted a place applies somewhere else                                                          | A                | 409 `GROUP_ALREADY_PLACED`                                                                                                          | ✅ pass (automated)         |
+| 127 | Race ×5: two members accept at the same moment                                                                | A, B             | exactly one 200 and one 409; unit leased once; one acceptance                                                                       | ✅ pass (automated)         |
+| 128 | Race ×6: accept vs. the landlord rescinding                                                                   | A, L             | exactly one wins; the other gets 409; unit leased only if accept won                                                                | ✅ pass (automated)         |
+| 129 | Race ×6: accept vs. another group applying to the same unit                                                   | A, C             | no open application is ever left on the leased unit                                                                                 | ✅ pass (automated)         |
+| 130 | Accept exactly at the deadline; 1 ms before; after it passed (HTTP)                                           | A                | at/after: 409 and stays `EXPIRED` (one event); 1 ms before: accepted                                                                | ✅ pass (automated)         |
+| 131 | Accept after the group grew too big, got a new invite, or the unit was leased                                 | A                | 409 `GROUP_TOO_BIG` / `GROUP_NOT_READY` / `UNIT_NOT_AVAILABLE`; nothing changes                                                     | ✅ pass (automated)         |
+| 132 | Accept after the landlord's account stopped being ACTIVE                                                      | A, L             | 409 `LANDLORD_NOT_ACTIVE`; unit not leased                                                                                          | ✅ pass (automated)         |
+| 133 | Outsider, landlord, and admin try to accept; bad or missing id; not yet offered                               | S, L, admin      | 404 / 403 / 403; 400 / 404; 409 with the workflow's reason                                                                          | ✅ pass (automated)         |
+| 134 | Apply through the page when it's refused (already applied; group not ready)                                   | A, B             | apply page shown again with the message; a link to the existing application                                                         | ✅ pass (automated)         |
+| 135 | Open the apply page for a unit that isn't available                                                           | A                | no Submit button; a short note instead                                                                                              | ✅ pass (automated)         |
+| 136 | Term shown on the applications pages and the group page                                                       | A                | friendly label ("Fall 2026"), never the raw value                                                                                   | ✅ pass (automated)         |
+| 137 | History after an offer, and after rescinding and offering again                                               | A, L             | the latest "Offer made" line shows its deadline                                                                                     | ✅ pass (automated)         |
+| 138 | Race ×5: two groups cross-accept at the same moment (each has applied to both units)                          | A, S, L          | both 200 (no deadlock); each unit leased once; the two crossed applications closed once each                                        | ✅ pass (automated)         |
+| 139 | Race ×12 (stepped delays): accept vs. the other group withdrawing                                             | A, S, L          | accept 200; withdraw 200 → WITHDRAWN or 409 → CLOSED; never both events; a close starts from SUBMITTED                              | ✅ pass (automated)         |
+| 140 | Withdraw, then accept; accept, then withdraw                                                                  | A, S, L          | WITHDRAWN and accept 200 (nothing closed); withdraw 409 and the application CLOSED                                                  | ✅ pass (automated)         |
+| 141 | Each trigger: apply, every landlord and group move, accept and what it closes, an offer expiring              | A, B, S, L, Lia  | the right people get exactly one each; nobody gets one for their own action                                                         | ✅ pass (automated)         |
+| 142 | Invite an email that has an account, and one that doesn't                                                     | A                | a notification only for the account; the owner gets the same response either way                                                    | ✅ pass (automated)         |
+| 143 | A refused move; a transaction that fails after writing a notification                                         | S, L             | no notification is left behind                                                                                                      | ✅ pass (automated)         |
+| 144 | Links `//x`, `https://x`, `/\x`, `javascript:…` (in code, and straight into the database)                     | none             | refused by the code and by the CHECK constraint                                                                                     | ✅ pass (automated)         |
+| 145 | Notifications page, header badge, and `/api/notifications`                                                    | A, B, L          | newest first, only my own, the unread count in the header                                                                           | ✅ pass (automated)         |
+| 146 | A comment containing HTML, shown on the notifications page                                                    | A, L             | shown as text (escaped), never as markup                                                                                            | ✅ pass (automated)         |
+| 147 | Mark one read (form, API, twice), then mark all                                                               | A, B, L          | only my own change; marking twice keeps the first read time                                                                         | ✅ pass (automated)         |
+| 148 | Mark someone else's notification read; a missing id                                                           | A, Lia           | 404; theirs stays unread                                                                                                            | ✅ pass (automated)         |
+| 149 | Bad id, no CSRF token, logged out (anonymous); an admin's page                                                | A, L, admin      | 400 / 403 / redirect to login; the admin's page is empty                                                                            | ✅ pass (automated)         |
+| 150 | A member leaves the group while another member accepts (lined up to hit the old deadlock), ×3                 | A, B, L          | accept 200, leave 200; Ben gets the notice; no 40P01 deadlock, no 500                                                               | ✅ pass (automated)         |
+| 151 | Upload a lease PDF; the fake AI returns good terms                                                            | student          | 201; checked terms saved (no PDF); page shows rent and clauses                                                                      | ✅ pass (automated)         |
+| 152 | Fake AI refuses, is cut off, sends plain text, has the wrong basic shape, or the PDF is unreadable            | student          | friendly 502 with a cost-calculator link; nothing saved                                                                             | ✅ pass (automated)         |
+| 153 | Bad API key (401), Anthropic's rate limit, an outage, or a network problem                                    | student          | 503 "temporarily unavailable"; nothing saved                                                                                        | ✅ pass (automated)         |
+| 154 | Upload a non-PDF named `.pdf`, a file over 5 MB, no file, or no CSRF header                                   | student          | 400 / 413 / 400 / 403; the AI is never called                                                                                       | ✅ pass (automated)         |
+| 155 | Prompt injection: a tricky file name, and HTML plus instructions inside the AI's answer                       | student          | only the PDF is sent; answer shown escaped; rent unchanged                                                                          | ✅ pass (automated)         |
+| 156 | Create estimate from this lease                                                                               | student          | form pre-filled (blank where unknown); saved only when submitted                                                                    | ✅ pass (automated)         |
+| 157 | Another student pre-fills from, opens, or deletes my lease summary                                            | A, S             | 404; my summary is still there                                                                                                      | ✅ pass (automated)         |
+| 158 | Landlord, admin, and logged-out visitor open lease pages                                                      | L, admin, anon   | 403 / 403 / sent to `/login` (API: 401)                                                                                             | ✅ pass (automated)         |
+| 159 | Six summaries in one hour (after one rejected file); then another student uploads                             | A, S             | 5 succeed, the 6th gets 429; the other student isn't blocked                                                                        | ✅ pass (automated)         |
+| 160 | AI turned off (no `ANTHROPIC_API_KEY`)                                                                        | student          | upload hidden, note shown, upload gets 503; costs still work                                                                        | ✅ pass (automated)         |
+| 161 | Which AI client the app uses during tests                                                                     | unit test        | none (null), so tests can never call the real API                                                                                   | ✅ pass (automated)         |
+| 162 | Checking the AI's answer: good, all-null, and bad or partial values                                           | unit test        | cents and real dates kept; anything wrong rejected                                                                                  | ✅ pass (automated)         |
+| 163 | Compare math: per-person split, cheapest, lowest lease total, ties                                            | unit test        | right totals; both kinds of cheapest marked correctly                                                                               | ✅ pass (automated)         |
+| 164 | Compare page: my estimates, someone else's, one estimate, a duplicate, 17 people                              | A, S             | 200 with highlight / 404 / 400 / 400 / 400                                                                                          | ✅ pass (automated)         |
+| 165 | Owner deletes a lease summary                                                                                 | student          | gone; opening it again gives 404                                                                                                    | ✅ pass (automated)         |
+| 166 | The test lease's exact late-fee wording, plus one parking amount written as a sentence                        | student          | saved; late fee kept as text; parking shown as "couldn't be read"                                                                   | ✅ pass (automated)         |
+| 167 | One bad field (rent, deposit, date, note, subletting) in the AI's answer                                      | unit test        | only that field becomes null and is listed; the rest is kept                                                                        | ✅ pass (automated)         |
+| 168 | Server log when an answer fails a check, or the AI errors                                                     | unit test        | field paths, messages, status only; no lease text, answer, or key                                                                   | ✅ pass (automated)         |
+| 169 | Estimate linked to a group with 1 member, and with 2 members                                                  | A, B             | "1 member now" / "2 members now"                                                                                                    | ✅ pass (automated)         |
+| 170 | Compare with UPPERCASE ids; the same id twice as a/A                                                          | student          | 200 (was a 500); a/A of the same id is a duplicate, 400                                                                             | ✅ pass (automated)         |
+| 171 | Sixth upload in an hour, sent as a non-PDF                                                                    | student          | 429 before the file is read or checked (not 400); the AI is never called                                                            | ✅ pass (automated)         |
 
-Latest run (local, 2026-11-25): **278 tests, 12 files, all passing.**
+Latest run (local, 2026-11-28): **328 tests, 16 files, all passing.**
 
 ## Security review
 
@@ -790,6 +1015,10 @@ only in env vars or Secret Manager; a `.claude/settings.json` deny list so the A
 For the AI lease summary: uploads stay in memory (5 MB, real-PDF check), the lease is sent to the AI as data with
 an instruction to ignore instructions inside it, every AI answer is re-checked with zod before saving, AI output
 is always shown escaped, and summaries are limited to 5 per student per hour.
+
+Inviting someone gives the same response whether or not they have an account, but it takes slightly longer when
+they do (one extra database insert for their notification). Someone timing many invites could guess who is
+registered. We accept this for the prototype.
 
 Dependency audit at setup (`npm audit`, 2026-11-02): one high-severity advisory in `deepmerge-ts`, pulled in
 by the Prisma **CLI**'s config loader (used at build and migrate time on trusted input only), and one moderate
@@ -814,6 +1043,34 @@ time. None is reachable from HTTP requests.
   verification would fix this.
 - Invitations are in-app only: no email is sent, so the owner has to tell the person to log in or register.
 - A student can be invited to several groups for the same term, but can join only one (the others get 409 on accept).
+- Properties, units, and floor plans can't be deleted yet (listings and applications will point at units).
+- Map coordinates are typed in by hand. There's no address lookup (geocoding) yet.
+- **Applications are only re-checked at the end.** The group's size and readiness are checked when it applies and
+  again when it accepts an offer. In between, if someone leaves or joins, the application stays open and the
+  landlord's moves still work; a group that no longer fits finds out when it tries to accept.
+- Leaving or disbanding a group doesn't withdraw its open applications yet.
+- "Send documents" only records a comment for now; uploading the files arrives with Google Cloud Storage (A4).
+- There are no listings yet (A3), so students reach a unit's apply page by link, and any ACTIVE landlord's unit
+  can be applied to. Once A3 lands, only units with an approved listing will accept applications.
+- Offers expire when someone next looks at the application (or tries to act on it), not on a timer. Nobody
+  sees the old status, but the expiry is recorded at that moment, not exactly at the deadline.
+- Notifications are in-app only (no email), and a page shows new ones only after it's reloaded. The page lists
+  the latest 100.
+- An invite notifies only a student who already has an account. Someone who registers later still sees the
+  invite on their groups page, but gets no notification for it.
+- Student subleases (B6 part 2) wait for listings (A3), since a sublease is a listing a student owns.
+- The header's unread count can lag behind an expired offer until someone opens a page that checks for expired
+  offers (the notifications page, an application, or the landlord's list for that unit).
+- A leased unit stays leased. There's no lease end date or "cancel the lease" action yet, so a unit can't become
+  available again through the app.
+- The rules "one open application per group per unit" and "one open offer per unit" are enforced by row
+  locks in the app (covered by race tests), not by a database index. Prisma 6 can't describe partial unique
+  indexes, so a later `migrate dev` could drop a hand-written one. A follow-up could add them in a
+  hand-written migration, with a test that fails if they go missing.
+- Promoting a landlord who owns properties leaves those properties without an editor, because admins
+  can view but not edit them, and there's no way to transfer a property yet. Promote a separate account instead.
+- A rejected landlord can't register again with the same email (409), and there is no "undo" for a
+  rejection or a promotion in the app yet. An operator would fix those in the database.
 - **The AI can misread a lease.** The server checks that every value is well-formed (real dates, valid amounts),
   but it can't tell whether the AI read the right number. That's why students confirm every number before saving
   an estimate, and nothing from the AI is saved into an estimate automatically.
@@ -867,9 +1124,9 @@ the application state machine, offers, and the cost calculator.
 
 | Member A                                                                       | Member B                                                                             |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| A1. Admin: list pending landlords; approve or reject; promote to admin         | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
-| A2. Properties, units, floor plans (CRUD with ownership + tests)               | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
-| A3. Listing state machine + admin review queue with comments                   | B3. Application schema + state machine + `application_events`                        |
-| A4. GCS uploads (multer memory, type/size checks) for floor plans and photos   | B4. Landlord review actions: docs requested, under review, offer with deadline       |
-| A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters | B5. Accept offer with a transaction and `FOR UPDATE`; auto-close competitors; expiry |
-| A6. Seeded demo listings (`seed:demo`) + saved listings                        | B6. In-app notifications + student subleases                                         |
+| ✅ A1. Admin: list pending landlords; approve or reject; promote to admin      | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
+| ✅ A2. Properties, units, floor plans (create/edit with ownership + tests)     | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
+| A3. Listing state machine + admin review queue with comments                   | ✅ B3. Application schema + state machine + `application_events`                     |
+| A4. GCS uploads (multer memory, type/size checks) for floor plans and photos   | ✅ B4. Landlord review actions (document upload comes with A4)                       |
+| A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
+| A6. Seeded demo listings (`seed:demo`) + saved listings                        | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |

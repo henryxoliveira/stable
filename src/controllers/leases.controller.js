@@ -4,7 +4,7 @@
  * to Claude, checks the reply, and saves only the checked summary.
  */
 import * as summaries from '../services/leaseSummary.service.js';
-import { formatCents } from '../services/cost.service.js';
+import { formatCents } from '../utils/money.js';
 import { HttpError, notFound } from '../utils/httpError.js';
 import { wantsJson } from '../utils/request.js';
 

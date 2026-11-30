@@ -23,10 +23,12 @@ enum Role {
 /// ACTIVE: can use everything their role allows.
 /// PENDING: landlord awaiting admin approval; can log in but cannot publish.
 /// SUSPENDED: cannot log in (existing sessions are dropped on next request).
+/// REJECTED: landlord the admin turned down; blocked from logging in like SUSPENDED.
 enum UserStatus {
   ACTIVE
   PENDING
   SUSPENDED
+  REJECTED
 }
 
 model User {
@@ -38,14 +40,97 @@ model User {
   createdAt    DateTime   @default(now()) @map("created_at")
   updatedAt    DateTime   @updatedAt @map("updated_at")
 
-  ownedGroups      RoommateGroup[]
-  groupMemberships GroupMember[]
-  sentInvitations  GroupInvitation[]
-  groupEvents      GroupEvent[]
-  costEstimates    CostEstimate[]
-  leaseSummaries   LeaseSummary[]
+  /// Admin decisions this user made, and decisions made about this user.
+  accountActions    AccountEvent[]     @relation("AccountEventActor")
+  accountEvents     AccountEvent[]     @relation("AccountEventTarget")
+  ownedGroups       RoommateGroup[]
+  groupMemberships  GroupMember[]
+  properties        Property[]
+  sentInvitations   GroupInvitation[]
+  groupEvents       GroupEvent[]
+  costEstimates     CostEstimate[]
+  leaseSummaries    LeaseSummary[]
+  applicationEvents ApplicationEvent[]
+  notifications     Notification[]
 
   @@map("users")
+}
+
+// ---------------------------------------------------------------------------
+// Properties, units, floor plans (roadmap A2). Logic lives in
+// src/services/property.service.js. Landlords own properties; units and floor
+// plans belong to the property's owner. Money is integer cents.
+// CHECK constraints (ranges, cents >= 0) are added in the migration SQL.
+// ---------------------------------------------------------------------------
+
+/// AVAILABLE until a group's offer is accepted (roadmap B5 sets LEASED).
+enum UnitStatus {
+  AVAILABLE
+  LEASED
+}
+
+/// A building or house a landlord rents out.
+model Property {
+  id          String   @id @default(uuid()) @db.Uuid
+  ownerId     String   @map("owner_id") @db.Uuid
+  name        String
+  address     String // street address, e.g. "1234 Franklin St"
+  city        String
+  state       String   @default("CA") // two letters
+  postalCode  String   @map("postal_code")
+  /// Optional for now; the map (A5) and distance filters use them when set.
+  latitude    Float?
+  longitude   Float?
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner User   @relation(fields: [ownerId], references: [id])
+  units Unit[]
+
+  @@index([ownerId])
+  @@map("properties")
+}
+
+/// One rentable unit in a property (an apartment, or a whole house).
+model Unit {
+  id             String     @id @default(uuid()) @db.Uuid
+  propertyId     String     @map("property_id") @db.Uuid
+  label          String // "Unit 2B", unique within the property
+  bedrooms       Int // 0 = studio
+  /// How many people the unit fits (a roommate group must be this size or smaller).
+  beds           Int
+  bathrooms      Float // in steps of 0.5
+  squareFeet     Int?       @map("square_feet")
+  rentCents      Int        @map("rent_cents") // per month, whole unit
+  utilitiesCents Int        @default(0) @map("utilities_cents") // per month
+  parkingCents   Int        @default(0) @map("parking_cents") // per month
+  status         UnitStatus @default(AVAILABLE)
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  property     Property      @relation(fields: [propertyId], references: [id])
+  floorPlans   FloorPlan[]
+  applications Application[]
+
+  @@unique([propertyId, label])
+  @@map("units")
+}
+
+/// A floor plan for a unit. The image upload arrives with GCS uploads (A4).
+model FloorPlan {
+  id         String   @id @default(uuid()) @db.Uuid
+  unitId     String   @map("unit_id") @db.Uuid
+  name       String // "Main floor", unique within the unit
+  squareFeet Int?     @map("square_feet")
+  notes      String?
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  unit Unit @relation(fields: [unitId], references: [id])
+
+  @@unique([unitId, name])
+  @@map("floor_plans")
 }
 
 /// Server-side sessions, owned by connect-pg-simple (express-session store).
@@ -58,6 +143,34 @@ model Session {
 
   @@index([expire], map: "IDX_session_expire")
   @@map("session")
+}
+
+// ---------------------------------------------------------------------------
+// Admin account decisions (roadmap A1). Logic lives in src/services/admin.service.js.
+// ---------------------------------------------------------------------------
+
+enum AccountEventType {
+  LANDLORD_APPROVED
+  LANDLORD_REJECTED
+  PROMOTED_TO_ADMIN
+}
+
+/// Append-only audit log: which admin changed whose account, and when.
+model AccountEvent {
+  id           String           @id @default(uuid()) @db.Uuid
+  actorId      String           @map("actor_id") @db.Uuid
+  targetUserId String           @map("target_user_id") @db.Uuid
+  type         AccountEventType
+  comment      String? // optional reason, e.g. why a landlord was rejected
+  detail       Json? // e.g. { "fromRole": "STUDENT" }
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  actor  User @relation("AccountEventActor", fields: [actorId], references: [id])
+  target User @relation("AccountEventTarget", fields: [targetUserId], references: [id])
+
+  @@index([targetUserId, createdAt])
+  @@index([createdAt])
+  @@map("account_events")
 }
 
 // ---------------------------------------------------------------------------
@@ -104,6 +217,7 @@ model RoommateGroup {
   invitations   GroupInvitation[]
   events        GroupEvent[]
   costEstimates CostEstimate[]
+  applications  Application[]
 
   @@index([term])
   @@map("roommate_groups")
@@ -193,6 +307,120 @@ model CostEstimate {
 
   @@index([userId, createdAt])
   @@map("cost_estimates")
+}
+
+// ---------------------------------------------------------------------------
+// Group applications (roadmap B3 part 2). The RULES (states, moves, who may make
+// each move, the offer deadline) live in src/services/application.workflow.js;
+// src/services/application.service.js applies them with locks and audit events.
+// ---------------------------------------------------------------------------
+
+/// Same values as STATES in application.workflow.js.
+enum ApplicationStatus {
+  SUBMITTED
+  DOCS_REQUESTED
+  UNDER_REVIEW
+  OFFERED
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  REJECTED
+  WITHDRAWN
+  /// Closed by the system when the unit is leased to another group, or this group accepts another place.
+  CLOSED
+}
+
+/// Who made a move. Same values as ACTORS in application.workflow.js.
+enum ApplicationActor {
+  GROUP_MEMBER
+  LISTING_OWNER
+  SYSTEM
+}
+
+/// A roommate group's application for one unit.
+/// CHECK (added in the migration SQL): an OFFERED application must have a deadline.
+model Application {
+  id             String            @id @default(uuid()) @db.Uuid
+  groupId        String            @map("group_id") @db.Uuid
+  unitId         String            @map("unit_id") @db.Uuid
+  status         ApplicationStatus @default(SUBMITTED)
+  /// Accepted members when the group applied (the size that was checked against the unit).
+  groupSize      Int               @map("group_size")
+  /// Set by "make offer"; cleared by "rescind offer". Kept after expired, declined, or accepted.
+  offerExpiresAt DateTime?         @map("offer_expires_at")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  group  RoommateGroup      @relation(fields: [groupId], references: [id])
+  unit   Unit               @relation(fields: [unitId], references: [id])
+  events ApplicationEvent[]
+
+  @@index([unitId, status])
+  @@index([groupId])
+  @@map("applications")
+}
+
+/// Append-only audit log: every status change, who made it, and an optional comment.
+model ApplicationEvent {
+  id            String             @id @default(uuid()) @db.Uuid
+  applicationId String             @map("application_id") @db.Uuid
+  /// Null for SYSTEM moves (an offer expiring).
+  actorId       String?            @map("actor_id") @db.Uuid
+  actorType     ApplicationActor   @map("actor_type")
+  /// Null for the first event (applying).
+  fromStatus    ApplicationStatus? @map("from_status")
+  toStatus      ApplicationStatus  @map("to_status")
+  comment       String?
+  createdAt     DateTime           @default(now()) @map("created_at")
+
+  application Application @relation(fields: [applicationId], references: [id])
+  actor       User?       @relation(fields: [actorId], references: [id])
+
+  @@index([applicationId, createdAt])
+  @@map("application_events")
+}
+
+// ---------------------------------------------------------------------------
+// In-app notifications (roadmap B6 part 1). Written in the same transaction as
+// the event that causes them (src/services/notification.service.js).
+// ---------------------------------------------------------------------------
+
+/// What happened. Same values as NOTIFICATION_TYPES in notification.service.js.
+enum NotificationType {
+  APPLICATION_SUBMITTED
+  DOCUMENTS_REQUESTED
+  REVIEW_STARTED
+  OFFER_MADE
+  OFFER_RESCINDED
+  APPLICATION_REJECTED
+  DOCUMENTS_SENT
+  APPLICATION_WITHDRAWN
+  OFFER_DECLINED
+  OFFER_ACCEPTED
+  APPLICATION_CLOSED
+  OFFER_EXPIRED
+  GROUP_INVITE
+}
+
+/// One message for one user. Only that user can ever read it or mark it read.
+/// CHECK (added in the migration SQL): link is an internal path ("/..." but never "//...").
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  /// Plain English; may contain a user's comment, so views must escape it.
+  message   String
+  /// A path on this site, e.g. "/applications/<id>".
+  link      String
+  /// Null until the user marks it read.
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@map("notifications")
 }
 
 // ---------------------------------------------------------------------------

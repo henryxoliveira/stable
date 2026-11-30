@@ -21,8 +21,11 @@ export const LEASE_SUMMARIES_PER_HOUR = 5;
 /**
  * Rate limit for AI lease summaries: 5 per student per hour, counted by USER id
  * (not IP), so students sharing campus Wi-Fi don't use up each other's limit.
- * Mounted after the upload checks, so only uploads that would reach the AI count
- * (including ones whose AI reply is later rejected, so retries can't skip it).
+ * Mounted BEFORE the upload middleware, so an over-limit request is refused before
+ * multer reads up to 5 MB into memory. Only uploads that pass the PDF check stay
+ * counted (requirePdf sets req.leaseCounted): a missing, too-large, or non-PDF file
+ * is un-counted when its response finishes. An upload that reached the AI stays
+ * counted even if the AI's reply is rejected, so retries can't skip the limit.
  * createApp() makes one per app; read it through `leaseSummaryLimit` below.
  * NOTE: the counter is in memory per Cloud Run instance (README "Known limitations").
  */
@@ -31,6 +34,9 @@ export function createLeaseSummaryLimiter() {
     windowMs: 60 * 60 * 1000, // 1 hour
     limit: LEASE_SUMMARIES_PER_HOUR,
     keyGenerator: (req) => `user:${req.user.id}`,
+    // "Failed" here means "refused before the PDF check passed": those don't count.
+    skipFailedRequests: true,
+    requestWasSuccessful: (req) => req.leaseCounted === true,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     handler: (req, res, next) =>

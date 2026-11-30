@@ -195,6 +195,19 @@ a.btn {
   display: flex;
   gap: 0.5rem;
 }
+.rows .actions input[type='text'] {
+  width: 12rem;
+  padding: 0.3rem 0.5rem;
+}
+/* Hidden on screen, still read by screen readers (labels for compact forms). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 .badge {
   display: inline-block;
   padding: 0 0.5rem;
@@ -205,6 +218,19 @@ a.btn {
 }
 .badge.ready {
   background: var(--hay);
+}
+/* Property, unit, and floor plan forms (number fields and long text). */
+.card input[type='number'],
+.card textarea {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #c9c4b8;
+  border-radius: 6px;
+  font: inherit;
+}
+.unit + .unit {
+  border-top: 1px solid #ece6d9;
+  margin-top: 1rem;
 }
 .history {
   padding-left: 1.25rem;
@@ -241,6 +267,33 @@ h3 {
 }
 .result {
   font-size: 1.1rem;
+}
+.moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+.moves .move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+.moves .move label {
+  margin-top: 0;
+  font-weight: 400;
+  font-size: 0.9rem;
+}
+.moves .move .btn {
+  margin-top: 0;
+}
+/* Notifications (B6): unread rows in bold, the header badge in hay. */
+.notifications li.unread a {
+  font-weight: 700;
+}
+.badge.unread {
+  background: var(--hay);
 }
 .compare tr.cheapest th,
 .compare tr.cheapest td {

@@ -22,10 +22,19 @@
  *     needs this lock.
  * No code path locks a group and then a user, so two transactions can never wait
  * on each other in a cycle.
+ *
+ * The users-row lock is FOR NO KEY UPDATE, not FOR UPDATE. Inserting a notification
+ * takes a FOR KEY SHARE lock on the recipient's users row (the foreign key check),
+ * and accept/invite insert notifications while holding a GROUP lock. FOR UPDATE
+ * would block that KEY SHARE, so "student locks self → waits for group" against
+ * "accept holds group → notifies that student" deadlocked (Postgres 40P01).
+ * FOR NO KEY UPDATE still makes group actions and promotion wait for each other,
+ * but doesn't block foreign-key checks.
  */
 import { prisma } from '../db/prisma.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/httpError.js';
 import { MAX_GROUP_SEATS } from '../config/limits.js';
+import { NOTIFICATION_TYPES, notify } from './notification.service.js';
 
 /** Seats = accepted members + pending invitations (defined in config/limits.js). */
 export { MAX_GROUP_SEATS };
@@ -50,6 +59,12 @@ const UPCOMING_TERM_COUNT = 6;
  * @param {Date} [now]
  * @returns {string[]}
  */
+/** "FALL-2026" → "Fall 2026": how a term is shown on pages. */
+export function termLabel(term) {
+  const [season, year] = term.split('-');
+  return `${season[0]}${season.slice(1).toLowerCase()} ${year}`;
+}
+
 export function upcomingTerms(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Los_Angeles',
@@ -86,9 +101,19 @@ const USER_PUBLIC = { select: { id: true, email: true } };
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Row lock on the student's users row (tagged template, so ids are parameters). */
+/**
+ * Row lock on the acting student's users row (tagged template, so ids are
+ * parameters), then re-check the role while holding the lock. `requireRole`
+ * read the role when the request started, and an admin may have promoted this
+ * account since then. Promotion locks the same row (admin.service.js), so after
+ * this point the role can't change until we commit. Without this check, a
+ * promote landing between the two could leave an admin stuck in a group.
+ * FOR NO KEY UPDATE (not FOR UPDATE): see LOCK ORDER at the top of this file.
+ */
 async function lockUser(tx, userId) {
-  await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+  const [row] = await tx.$queryRaw`
+    SELECT role FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
+  if (row?.role !== 'STUDENT') throw forbidden('Only students can use roommate groups.');
 }
 
 /** Row lock on the group. Missing groups lock nothing; loadAccess() then 404s. */
@@ -152,6 +177,27 @@ export async function requireAcceptedMembership(user, groupId) {
   return { group: { id, name, term }, memberCount };
 }
 
+/**
+ * For group applications: LOCK the group row (inside the caller's transaction),
+ * then require an accepted member of an ACTIVE group (404 otherwise, same as
+ * above). Returns the counts the caller needs for isReady() and the size check.
+ *
+ * Lock order: the application service takes this group lock BEFORE the unit lock
+ * (apply = group → unit). Any code that needs both must use the same order.
+ * @param {import('@prisma/client').Prisma.TransactionClient} tx
+ */
+export async function lockGroupForApplying(tx, user, groupId) {
+  await lockGroup(tx, groupId);
+  const access = await loadAccess(tx, user, groupId);
+  if (access.role !== 'owner' && access.role !== 'member') throw notFound();
+  const memberCount = await tx.groupMember.count({ where: { groupId } });
+  const pendingInviteCount = await tx.groupInvitation.count({
+    where: { groupId, status: 'PENDING' },
+  });
+  const { id, name, term } = access.group;
+  return { group: { id, name, term }, memberCount, pendingInviteCount };
+}
+
 function requireOwner(access, action) {
   if (access.role !== 'owner') throw forbidden(`Only the group owner can ${action}.`);
 }
@@ -189,6 +235,9 @@ export function describeEvent(event) {
     case 'INVITED':
       return `${who} invited ${d.email}`;
     case 'INVITE_CANCELLED':
+      if (d.reason === 'PROMOTED_TO_ADMIN') {
+        return `The invitation to ${d.email} was cancelled because they became a Stable admin`;
+      }
       return `${who} cancelled the invitation to ${d.email}`;
     case 'INVITE_ACCEPTED':
       return `${who} accepted the invitation`;
@@ -362,8 +411,10 @@ export async function createGroup(user, { name, term }) {
 
 /**
  * Owner invites an email address. The result never depends on whether that
- * email has an account (we never look at the users table for it), so inviting
- * cannot be used to discover who is registered.
+ * email has an account, so inviting cannot be used to discover who is registered.
+ * The users table is read for one thing only: if a STUDENT account has that email,
+ * it gets an in-app notification (same transaction). The response to the owner is
+ * identical either way.
  */
 export async function inviteByEmail(user, groupId, email) {
   return prisma.$transaction(async (tx) => {
@@ -401,6 +452,21 @@ export async function inviteByEmail(user, groupId, email) {
       : await tx.groupInvitation.create({ data: { ...fields, groupId, email } });
 
     await logEvent(tx, { groupId, actorId: user.id, type: 'INVITED', detail: { email } });
+
+    // The response to the owner is identical either way, but the timing differs slightly:
+    // when the account exists there's one extra insert (the notification). Accepted for
+    // this prototype (README, Security review).
+    const invitee = await tx.user.findFirst({
+      where: { email, role: 'STUDENT' },
+      select: { id: true },
+    });
+    await notify(tx, {
+      recipientIds: [invitee?.id],
+      actorId: user.id,
+      type: NOTIFICATION_TYPES.GROUP_INVITE,
+      message: `${user.email} invited you to join the roommate group ${access.group.name} (${termLabel(access.group.term)}).`,
+      link: '/groups',
+    });
     return { id: invite.id, email: invite.email, status: invite.status };
   }, TX_OPTIONS);
 }

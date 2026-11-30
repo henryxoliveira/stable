@@ -37,11 +37,15 @@ export function looksLikePdf(buffer) {
   return Buffer.isBuffer(buffer) && buffer.subarray(0, PDF_MAGIC.length).equals(PDF_MAGIC);
 }
 
-/** Require exactly one real PDF. Runs BEFORE the rate limit, so bad files don't count. */
+/**
+ * Require exactly one real PDF. Passing marks the request as counted for the per-user
+ * AI limit (see createLeaseSummaryLimiter); refused files are un-counted.
+ */
 export function requirePdf(req, res, next) {
   if (!req.file) return next(badRequest('Choose a PDF file to upload.'));
   if (!looksLikePdf(req.file.buffer)) {
     return next(badRequest("That file isn't a PDF. Upload your lease as a PDF."));
   }
+  req.leaseCounted = true;
   next();
 }

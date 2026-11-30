@@ -23,7 +23,7 @@
  * Problem messages never include the value itself, so they are safe to log.
  */
 import { z } from 'zod';
-import { parseDollarsToCents } from '../services/cost.service.js';
+import { parseDollarsToCents } from '../utils/money.js';
 
 export const MAX_FLAGGED_CLAUSES = 20;
 export const MAX_PENALTIES = 20;

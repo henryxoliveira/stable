@@ -422,6 +422,27 @@ describe('comparing estimates', () => {
     expect((await amy.get(`/costs/compare?ids=${a}&ids=${b}&people=17`)).status).toBe(400);
     expect((await amy.get('/costs/compare')).status).toBe(200); // just the picker
   });
+
+  it('accepts UPPERCASE ids (200), and counts a/A of the same id as a duplicate (400)', async () => {
+    const { agent } = setup();
+    const amy = await student(agent, 'amy@scu.edu');
+    const [a, b] = await twoEstimates(amy);
+    const A = a.toUpperCase();
+    const B = b.toUpperCase();
+
+    const upper = await amy.get(`/costs/compare?ids=${A}&ids=${B}&people=2`);
+    expect(upper.status).toBe(200);
+    expect(upper.text).toContain('$1,500.00');
+    const json = await amy
+      .get(`/costs/compare?ids=${A}&ids=${b}`)
+      .set('Accept', 'application/json');
+    expect(json.status).toBe(200);
+    expect(json.body.comparison.rows.map((r) => r.id)).toEqual([a, b]);
+
+    const dup = await amy.get(`/costs/compare?ids=${a}&ids=${A}`).set('Accept', 'application/json');
+    expect(dup.status).toBe(400);
+    expect(JSON.stringify(dup.body)).toContain('Pick each estimate only once.');
+  });
 });
 
 describe('who can see what', () => {
@@ -498,6 +519,18 @@ describe('rate limit', () => {
     // The limit is per student, not per network: Sam can still upload.
     const sam = await student(agent, 'sam@scu.edu');
     expect((await upload(sam)).status).toBe(201);
+  });
+
+  it('refuses the 6th upload with 429 before reading the file (even a non-PDF)', async () => {
+    const { ai, agent } = setup();
+    const amy = await student(agent, 'amy@scu.edu');
+    for (let i = 1; i <= LEASE_SUMMARIES_PER_HOUR; i += 1) {
+      expect((await upload(amy)).status, `upload ${i}`).toBe(201);
+    }
+    // A non-PDF would get 400 from the PDF check; 429 shows the limit runs first.
+    const blocked = await upload(amy, Buffer.from('not a pdf'));
+    expect(blocked.status).toBe(429);
+    expect(ai.calls).toHaveLength(LEASE_SUMMARIES_PER_HOUR);
   });
 });
 

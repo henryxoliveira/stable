@@ -4,7 +4,8 @@
  */
 import * as estimates from '../services/costEstimate.service.js';
 import { listMyGroups } from '../services/group.service.js';
-import { compareEstimates, formatCents } from '../services/cost.service.js';
+import { formatCents } from '../utils/money.js';
+import { compareEstimates } from '../services/cost.service.js';
 import { getMySummary, prefillFromLease } from '../services/leaseSummary.service.js';
 import { HttpError, notFound } from '../utils/httpError.js';
 import { wantsJson } from '../utils/request.js';
