@@ -22,10 +22,19 @@
  *     needs this lock.
  * No code path locks a group and then a user, so two transactions can never wait
  * on each other in a cycle.
+ *
+ * The users-row lock is FOR NO KEY UPDATE, not FOR UPDATE. Inserting a notification
+ * takes a FOR KEY SHARE lock on the recipient's users row (the foreign key check),
+ * and accept/invite insert notifications while holding a GROUP lock. FOR UPDATE
+ * would block that KEY SHARE, so "student locks self → waits for group" against
+ * "accept holds group → notifies that student" deadlocked (Postgres 40P01).
+ * FOR NO KEY UPDATE still makes group actions and promotion wait for each other,
+ * but doesn't block foreign-key checks.
  */
 import { prisma } from '../db/prisma.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/httpError.js';
 import { MAX_GROUP_SEATS } from '../config/limits.js';
+import { NOTIFICATION_TYPES, notify } from './notification.service.js';
 
 /** Seats = accepted members + pending invitations (defined in config/limits.js). */
 export { MAX_GROUP_SEATS };
@@ -99,9 +108,11 @@ const USER_PUBLIC = { select: { id: true, email: true } };
  * account since then. Promotion locks the same row (admin.service.js), so after
  * this point the role can't change until we commit. Without this check, a
  * promote landing between the two could leave an admin stuck in a group.
+ * FOR NO KEY UPDATE (not FOR UPDATE): see LOCK ORDER at the top of this file.
  */
 async function lockUser(tx, userId) {
-  const [row] = await tx.$queryRaw`SELECT role FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+  const [row] = await tx.$queryRaw`
+    SELECT role FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
   if (row?.role !== 'STUDENT') throw forbidden('Only students can use roommate groups.');
 }
 
@@ -400,8 +411,10 @@ export async function createGroup(user, { name, term }) {
 
 /**
  * Owner invites an email address. The result never depends on whether that
- * email has an account (we never look at the users table for it), so inviting
- * cannot be used to discover who is registered.
+ * email has an account, so inviting cannot be used to discover who is registered.
+ * The users table is read for one thing only: if a STUDENT account has that email,
+ * it gets an in-app notification (same transaction). The response to the owner is
+ * identical either way.
  */
 export async function inviteByEmail(user, groupId, email) {
   return prisma.$transaction(async (tx) => {
@@ -439,6 +452,21 @@ export async function inviteByEmail(user, groupId, email) {
       : await tx.groupInvitation.create({ data: { ...fields, groupId, email } });
 
     await logEvent(tx, { groupId, actorId: user.id, type: 'INVITED', detail: { email } });
+
+    // The response to the owner is identical either way, but the timing differs slightly:
+    // when the account exists there's one extra insert (the notification). Accepted for
+    // this prototype (README, Security review).
+    const invitee = await tx.user.findFirst({
+      where: { email, role: 'STUDENT' },
+      select: { id: true },
+    });
+    await notify(tx, {
+      recipientIds: [invitee?.id],
+      actorId: user.id,
+      type: NOTIFICATION_TYPES.GROUP_INVITE,
+      message: `${user.email} invited you to join the roommate group ${access.group.name} (${termLabel(access.group.term)}).`,
+      link: '/groups',
+    });
     return { id: invite.id, email: invite.email, status: invite.status };
   }, TX_OPTIONS);
 }
