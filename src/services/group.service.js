@@ -453,6 +453,9 @@ export async function inviteByEmail(user, groupId, email) {
 
     await logEvent(tx, { groupId, actorId: user.id, type: 'INVITED', detail: { email } });
 
+    // The response to the owner is identical either way, but the timing differs slightly:
+    // when the account exists there's one extra insert (the notification). Accepted for
+    // this prototype (README, Security review).
     const invitee = await tx.user.findFirst({
       where: { email, role: 'STUDENT' },
       select: { id: true },

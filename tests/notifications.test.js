@@ -455,3 +455,51 @@ describe('locks: notifications vs. group actions', () => {
     }
   }, 120_000);
 });
+
+describe('review fixes (PR #17)', () => {
+  it('a GET page shows the right unread count in the header', async () => {
+    const { amy, ben, lou, appId } = await appliedWorld();
+    expect((await act(lou, appId, 'request-documents', { comment: 'ID please.' })).status).toBe(
+      200,
+    );
+    expect((await act(ben, appId, 'send-documents', { comment: 'Sent.' })).status).toBe(200);
+    expect((await act(lou, appId, 'start-review')).status).toBe(200);
+    // Amy has 2: documents requested and review started (sending documents notifies Lou).
+    const page = await amy.get('/groups');
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('aria-label="2 unread"');
+  });
+
+  it('opening /notifications expires a due offer nobody opened, and shows the notice', async () => {
+    const w = await offeredWorld();
+    await prisma.application.update({
+      where: { id: w.appId },
+      data: { offerExpiresAt: new Date(Date.now() - 1000) },
+    });
+    expect(await prisma.notification.count({ where: { type: 'OFFER_EXPIRED' } })).toBe(0);
+
+    const page = await w.amy.get('/notifications');
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('The offer for unit 2B at Franklin House expired');
+    expect((await prisma.application.findUnique({ where: { id: w.appId } })).status).toBe(
+      'EXPIRED',
+    );
+    // The landlord's page does the same check (here it's already expired, so no second event).
+    const api = await w.lou.get('/api/notifications');
+    expect(api.body.notifications.some((n) => n.type === 'OFFER_EXPIRED')).toBe(true);
+  });
+
+  it("someone with no part in the application doesn't trigger or see the expiry", async () => {
+    const w = await offeredWorld();
+    await prisma.application.update({
+      where: { id: w.appId },
+      data: { offerExpiresAt: new Date(Date.now() - 1000) },
+    });
+    const sam = await w.sam.get('/api/notifications');
+    expect(sam.status).toBe(200);
+    expect(sam.body.notifications).toEqual([]);
+    expect((await prisma.application.findUnique({ where: { id: w.appId } })).status).toBe(
+      'OFFERED',
+    );
+  });
+});

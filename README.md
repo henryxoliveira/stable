@@ -917,6 +917,10 @@ rate limiting on login and register; helmet headers (CSP, HSTS); zod validation;
 login required by default; 404 for records the user may not see; no stack traces in production; secrets
 only in env vars or Secret Manager; a `.claude/settings.json` deny list so the AI agent can't read `.env` or key files.
 
+Inviting someone gives the same response whether or not they have an account, but it takes slightly longer when
+they do (one extra database insert for their notification). Someone timing many invites could guess who is
+registered. We accept this for the prototype.
+
 Dependency audit at setup (`npm audit`, 2026-11-02): one high-severity advisory in `deepmerge-ts`, pulled in
 by the Prisma **CLI**'s config loader (used at build and migrate time on trusted input only), and one moderate
 advisory in `minimatch`, pulled in by ESLint (dev only). Neither is reachable from HTTP requests. Revisit these
@@ -951,6 +955,8 @@ when Prisma 6.x or ESLint ship patched releases.
 - An invite notifies only a student who already has an account. Someone who registers later still sees the
   invite on their groups page, but gets no notification for it.
 - Student subleases (B6 part 2) wait for listings (A3), since a sublease is a listing a student owns.
+- The header's unread count can lag behind an expired offer until someone opens a page that checks for expired
+  offers (the notifications page, an application, or the landlord's list for that unit).
 - A leased unit stays leased. There's no lease end date or "cancel the lease" action yet, so a unit can't become
   available again through the app.
 - The rules "one open application per group per unit" and "one open offer per unit" are enforced by row
