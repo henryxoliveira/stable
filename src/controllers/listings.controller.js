@@ -21,24 +21,62 @@ const formErrors = (err) => ({ ...(err.details ?? {}), _form: err.message });
 
 // --- lists -------------------------------------------------------------------
 
+/** The filters a student asked for (already checked by zod); nobody else has any. */
+const filtersOf = (req) => {
+  if (req.user.role !== 'STUDENT') return {};
+  const { maxRentCents, maxMiles, minBeds } = req.valid ?? {};
+  return { maxRentCents, maxMiles, minBeds };
+};
+
+/** The student's list of listings with its filter form. */
+async function renderBrowse(req, res, { status = 200, errors = {}, values = req.query } = {}) {
+  // With a bad filter nothing is listed: the person fixes the box first.
+  const hasErrors = Object.keys(errors).length > 0;
+  const [list, total] = await Promise.all([
+    hasErrors ? [] : listings.listForViewer(req.user, filtersOf(req)),
+    listings.countBrowsable(req.user),
+  ]);
+  const filtered = ['maxRent', 'maxMiles', 'minBeds'].some((k) => `${values[k] ?? ''}`.trim());
+  res.status(status).render('listings/browse', {
+    listings: list,
+    total,
+    filtered,
+    errors,
+    values,
+    ...viewHelpers,
+  });
+}
+
 /**
  * GET /listings. One address, three audiences: a student browses approved
- * listings, a landlord manages their own, an admin sees them all. The service
- * decides which rows each one gets.
+ * listings (with filters), a landlord manages their own, an admin sees them all.
+ * The service decides which rows each one gets.
  */
 export async function index(req, res) {
+  if (req.user.role === 'STUDENT') return renderBrowse(req, res);
   const list = await listings.listForViewer(req.user);
-  if (req.user.role === 'STUDENT') {
-    return res.render('listings/browse', { listings: list, ...viewHelpers });
-  }
   const unlistedUnits =
     req.user.role === 'LANDLORD' ? await listings.listUnlistedUnits(req.user) : [];
   res.render('listings/index', { listings: list, unlistedUnits, ...viewHelpers });
 }
 
+/**
+ * `validate()` hook for a bad filter on the page. Filters are for students; a
+ * landlord's or an admin's list has none, so for them the query string is ignored.
+ */
+export const browseInvalid = (req, res, { errors }) =>
+  // (validate() hands over the form BODY as `values`; a filter form is a GET, so
+  // renderBrowse reads what was typed from the query string instead.)
+  req.user.role === 'STUDENT' ? renderBrowse(req, res, { status: 400, errors }) : index(req, res);
+
 /** GET /api/listings */
 export async function apiIndex(req, res) {
-  res.json({ listings: await listings.listForViewer(req.user) });
+  res.json({ listings: await listings.listForViewer(req.user, filtersOf(req)) });
+}
+
+/** GET /api/map/listings: the pins for the map page (students only). */
+export async function apiMap(req, res) {
+  res.json(await listings.listForMap(req.user, filtersOf(req)));
 }
 
 /** GET /admin/listings: the review queue and the latest decisions. */

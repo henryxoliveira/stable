@@ -27,6 +27,7 @@
  */
 import { prisma } from '../db/prisma.js';
 import { assertOwnership } from '../middleware/authorize.js';
+import { SCU_LOCATION, exactMilesFromScu, milesFromScu } from '../utils/geo.js';
 import { HttpError, badRequest, conflict, forbidden, notFound } from '../utils/httpError.js';
 import { closeForArchivedListing, countOpenForUnit } from './application.service.js';
 import { splitCents } from './cost.service.js';
@@ -233,6 +234,8 @@ function present(listing, role, { openApplications = 0 } = {}) {
       description: property.description,
     },
     costs: { monthlyTotalCents, people: unit.beds, perPersonCents },
+    // Straight-line miles from SCU (one decimal), or null if the property has no map location.
+    distanceMiles: milesFromScu(property.latitude, property.longitude),
     viewer: {
       role,
       canEdit: role === ACTORS.OWNER && canEdit(listing.status),
@@ -266,21 +269,95 @@ function present(listing, role, { openApplications = 0 } = {}) {
 // ---------------------------------------------------------------------------
 
 /**
- * The listings page. A student browses APPROVED listings of units that are still
- * available, cheapest first; a landlord sees their own; an admin sees them all.
+ * The rows a student may browse, narrowed by their filters. WHO may see WHAT is
+ * always decided in the query (visibleTo(), plus "the unit is still available"),
+ * and so is "fits at least N people". The price per person and the distance are
+ * worked out from each row, so those two are applied to the rows the query
+ * returned. That is fine for a prototype's few hundred listings; a bigger site
+ * would do the distance in SQL.
+ * @param {{ maxRentCents?: number, maxMiles?: number, minBeds?: number }} filters  validated by zod
  */
-export async function listForViewer(user) {
-  const isStudent = user.role === 'STUDENT';
-  const where = visibleTo(user);
-  if (isStudent) where.unit = { ...where.unit, status: 'AVAILABLE' };
+async function browseRows(user, { maxRentCents, maxMiles, minBeds } = {}) {
+  const visible = visibleTo(user);
+  const rows = await prisma.listing.findMany({
+    where: {
+      ...visible,
+      unit: {
+        ...visible.unit,
+        status: 'AVAILABLE',
+        ...(minBeds ? { beds: { gte: minBeds } } : {}),
+      },
+    },
+    orderBy: [{ unit: { rentCents: 'asc' } }, { createdAt: 'desc' }],
+    include: DETAIL_INCLUDE,
+  });
+  return rows.filter((row) => {
+    const { property } = row.unit;
+    if (maxMiles !== undefined) {
+      // A place with no map location can't be "within N miles", so it is left out.
+      const miles = exactMilesFromScu(property.latitude, property.longitude);
+      if (miles === null || miles > maxMiles) return false;
+    }
+    if (maxRentCents !== undefined) {
+      const { unit } = row;
+      const total = unit.rentCents + unit.utilitiesCents + unit.parkingCents;
+      if (splitCents(total, unit.beds).shares[0] > maxRentCents) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * The listings page. A student browses APPROVED listings of units that are still
+ * available, cheapest first, narrowed by their filters; a landlord sees their own
+ * and an admin sees them all (the filters are for browsing and don't apply to them).
+ * @param {{ maxRentCents?: number, maxMiles?: number, minBeds?: number }} [filters]
+ */
+export async function listForViewer(user, filters = {}) {
+  if (user.role === 'STUDENT') {
+    return (await browseRows(user, filters)).map((listing) => present(listing, 'STUDENT'));
+  }
   const listings = await prisma.listing.findMany({
-    where,
-    orderBy: isStudent
-      ? [{ unit: { rentCents: 'asc' } }, { createdAt: 'desc' }]
-      : { createdAt: 'desc' },
-    include: { ...DETAIL_INCLUDE, ...(isStudent ? {} : EVENTS_INCLUDE) },
+    where: visibleTo(user),
+    orderBy: { createdAt: 'desc' },
+    include: { ...DETAIL_INCLUDE, ...EVENTS_INCLUDE },
   });
   return listings.map((listing) => present(listing, viewerRole(user, listing)));
+}
+
+/** How many listings a student could browse with no filters ("3 of 12 listings"). */
+export function countBrowsable(user) {
+  const visible = visibleTo(user);
+  return prisma.listing.count({
+    where: { ...visible, unit: { ...visible.unit, status: 'AVAILABLE' } },
+  });
+}
+
+/**
+ * What the map shows a student: one pin per browsable listing whose property
+ * has a map location, with the same filters as the list. Built from the same
+ * rows as the list, so the map can never show a listing the list would not.
+ * @returns {Promise<{ campus: { lat: number, lng: number }, listings: object[] }>}
+ */
+export async function listForMap(user, filters = {}) {
+  const rows = await browseRows(user, filters);
+  const listings = rows
+    .filter((row) => row.unit.property.latitude !== null && row.unit.property.longitude !== null)
+    .map((row) => {
+      const view = present(row, 'STUDENT');
+      return {
+        id: view.id,
+        title: view.title,
+        url: `/listings/${view.id}`,
+        lat: row.unit.property.latitude,
+        lng: row.unit.property.longitude,
+        perPersonCents: view.costs.perPersonCents,
+        rentCents: view.unit.rentCents,
+        beds: view.unit.beds,
+        distanceMiles: view.distanceMiles,
+      };
+    });
+  return { campus: { ...SCU_LOCATION }, listings };
 }
 
 /** One listing, for anyone allowed to see it (404 otherwise). */
