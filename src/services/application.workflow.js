@@ -20,7 +20,7 @@ export const STATES = Object.freeze({
   EXPIRED: 'EXPIRED',
   REJECTED: 'REJECTED',
   WITHDRAWN: 'WITHDRAWN',
-  /** Closed by the system: the unit was leased to another group, or this group accepted another place. */
+  /** Closed by the system: the unit was leased to another group, this group accepted another place, or the listing was archived. */
   CLOSED: 'CLOSED',
 });
 
@@ -52,7 +52,7 @@ export const FINAL_STATES = Object.freeze([
 export const ACTORS = Object.freeze({
   GROUP_MEMBER: 'GROUP_MEMBER', // an accepted member of the applying group
   LISTING_OWNER: 'LISTING_OWNER', // the landlord (or sublease poster) who owns the listing
-  SYSTEM: 'SYSTEM', // the app itself: an offer's deadline passing, or closing others on accept
+  SYSTEM: 'SYSTEM', // the app itself: an offer's deadline passing, or closing applications (accept, archived listing)
 });
 
 const ACTOR_LABELS = {

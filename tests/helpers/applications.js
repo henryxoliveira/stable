@@ -30,9 +30,13 @@ export async function person(email, role, status = 'ACTIVE') {
   return { user, agent, post, get: (path) => agent.get(path) };
 }
 
+/**
+ * A unit in a new property. Students can only apply to a unit with an APPROVED
+ * listing (A3), so the unit gets one unless `listed: false`.
+ */
 export async function makeUnit(
   ownerId,
-  { beds = 4, bedrooms = 2, label = '2B', status = 'AVAILABLE' } = {},
+  { beds = 4, bedrooms = 2, label = '2B', status = 'AVAILABLE', listed = true } = {},
 ) {
   const property = await prisma.property.create({
     data: {
@@ -43,7 +47,7 @@ export async function makeUnit(
       postalCode: '95050',
     },
   });
-  return prisma.unit.create({
+  const unit = await prisma.unit.create({
     data: {
       propertyId: property.id,
       label,
@@ -52,6 +56,24 @@ export async function makeUnit(
       bathrooms: 1,
       rentCents: 400000,
       status,
+    },
+  });
+  if (listed) await makeListing(unit.id);
+  return unit;
+}
+
+/** A listing inserted directly, APPROVED by default (A3's tests cover the review flow itself). */
+export function makeListing(unitId, { status = 'APPROVED', ...overrides } = {}) {
+  return prisma.listing.create({
+    data: {
+      unitId,
+      status,
+      title: 'Sunny place near campus',
+      description: 'Bright rooms, five minutes from campus.',
+      availableFrom: new Date('2027-09-01'),
+      leaseMonths: 12,
+      submittedAt: status === 'DRAFT' ? null : new Date(),
+      ...overrides,
     },
   });
 }

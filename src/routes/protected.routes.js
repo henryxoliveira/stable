@@ -22,6 +22,11 @@ import {
 } from '../validation/property.schemas.js';
 import { validate } from '../middleware/validate.js';
 import { z } from 'zod';
+import {
+  MOVE_BODIES as LISTING_MOVE_BODIES,
+  listingIdParams,
+  listingSchema,
+} from '../validation/listing.schemas.js';
 import { promoteSchema, rejectSchema, userIdParams } from '../validation/admin.schemas.js';
 import {
   createGroupSchema,
@@ -85,16 +90,6 @@ router.post(
 // JSON API
 router.get('/api/me', dashboard.me);
 
-// Publishing requires an ACTIVE account: pending landlords are blocked here.
-// Students may also own listings (subleases).
-router.post(
-  '/api/listings/:id/submit',
-  requireRole('LANDLORD', 'STUDENT'),
-  requireActiveAccount,
-  validate(z.object({ id: z.uuid() }), { source: 'params' }),
-  listings.submitForApproval,
-);
-
 // Properties, units, floor plans (A2). Landlords (pending ones too) create and
 // edit their OWN; admins may view all but not edit (403); students get 403.
 // Ownership (404 for other landlords) is checked in services/property.service.js.
@@ -156,6 +151,58 @@ router.post(
   validate(floorPlanSchema, { view: props.editFloorPlanInvalid }),
   props.updateFloorPlan,
 );
+
+// Listings (A3). A listing advertises one unit and goes draft → submitted →
+// approved (or returned with a comment, or rejected) → archived. The rules are in
+// services/listing.workflow.js; services/listing.service.js checks ownership and
+// decides what each person sees (students: APPROVED only; anyone else's: 404).
+// Landlords (pending ones too) create and edit drafts of their OWN units, but
+// SUBMITTING needs an ACTIVE account. Only admins review. Students only read.
+// (Student subleases, B6 part 2, will open the landlord routes to students.)
+const listingId = validate(listingIdParams, { source: 'params' });
+const listingForm = (view) => validate(listingSchema, { view });
+/** The middleware for one move: who may call it, then ids, then the body, then the handler. */
+const listingMove = (slug, ...guards) => [
+  ...guards,
+  listingId,
+  validate(LISTING_MOVE_BODIES[slug], { view: listings.moveInvalid }),
+  listings.moveHandler(slug),
+];
+
+// Every role may open the list and a listing; the service filters what each one gets.
+router.get('/listings', listings.index);
+router.get('/api/listings', listings.apiIndex);
+router.get('/listings/:id', listingId, listings.show);
+router.get('/api/listings/:id', listingId, listings.apiShow);
+
+router.get('/units/:id/listings/new', landlord, id, listings.newListing);
+router.post('/units/:id/listings', landlord, id, listingForm(listings.newInvalid), listings.create);
+router.get('/listings/:id/edit', landlord, listingId, listings.edit);
+router.post(
+  '/listings/:id',
+  landlord,
+  listingId,
+  listingForm(listings.editInvalid),
+  listings.update,
+);
+router.post(
+  ['/listings/:id/submit', '/api/listings/:id/submit'],
+  ...listingMove('submit', landlord, requireActiveAccount),
+);
+router.post(
+  ['/listings/:id/archive', '/api/listings/:id/archive'],
+  ...listingMove('archive', landlordOrAdmin),
+);
+
+// The admin review queue: approve, return with a comment, or reject.
+router.get('/admin/listings', adminOnly, listings.queue);
+router.get('/api/admin/listings', adminOnly, listings.apiQueue);
+for (const slug of ['approve', 'request-changes', 'reject']) {
+  router.post(
+    [`/admin/listings/:id/${slug}`, `/api/admin/listings/:id/${slug}`],
+    ...listingMove(slug, adminOnly),
+  );
+}
 
 // Roommate groups (B1). Only students use these routes; admins may VIEW any group.
 // Landlords get 403 from requireRole. Membership checks (404 for strangers,

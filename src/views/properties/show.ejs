@@ -20,7 +20,18 @@
   <% property.units.forEach((u) => { %>
     <article class="unit">
       <h3><%= u.label %> <span class="badge"><%= u.status === 'AVAILABLE' ? 'Available' : 'Leased' %></span></h3>
-      <p><a href="/units/<%= u.id %>/applications">Applications</a></p>
+      <% const listing = u.listings[0]; %>
+      <p>
+        <% if (listing) { %>
+          Listing: <a href="/listings/<%= listing.id %>"><%= listing.title %></a>
+          <span class="badge status-<%= listing.status.toLowerCase() %>"><%= LISTING_LABELS[listing.status] %></span>
+        <% } else if (isOwner && u.status === 'AVAILABLE') { %>
+          <a href="/units/<%= u.id %>/listings/new">Create a listing</a>
+        <% } else { %>
+          <span class="muted">No listing</span>
+        <% } %>
+        · <a href="/units/<%= u.id %>/applications">Applications</a>
+      </p>
       <p><%= u.bedrooms === 0 ? 'Studio' : u.bedrooms + ' bd' %> · <%= u.beds %> <%= u.beds === 1 ? 'bed' : 'beds' %> ·
         <%= u.bathrooms %> ba<% if (u.squareFeet) { %> · <%= u.squareFeet.toLocaleString('en-US') %> sq ft<% } %></p>
       <p><%= formatCents(u.rentCents) %>/month rent · <%= formatCents(u.utilitiesCents) %> utilities ·

@@ -16,6 +16,8 @@
  *   accept       = group row → unit row → application row → then the other open
  *                  applications it closes, all locked at once in id order
  *   other moves  = application row only
+ *   archiving a listing (listing.service.js) = listing row → unit row → the unit's open
+ *                  applications, locked in id order (closeForArchivedListing below)
  *   offer expiry = one application row per transaction (see expireDueOffers)
  * Nothing ever holds a later lock while waiting for an earlier one, so two
  * transactions can't wait on each other in a cycle. In particular:
@@ -384,11 +386,23 @@ export function movesFor(status, actor) {
 // Reads
 // ---------------------------------------------------------------------------
 
-/** A unit a student may apply to: exists and its landlord is ACTIVE (404 otherwise). */
+/**
+ * The Prisma filter for "a unit a student may apply to": it has an APPROVED listing
+ * (A3) and its landlord is ACTIVE. It goes into the query, so a unit that is not
+ * listed (or whose listing is a draft, in review, rejected, or archived) looks
+ * exactly like a missing one: 404.
+ */
+const APPROVED_LISTING = { status: 'APPROVED' };
+const applyableUnit = (unitId) => ({
+  id: unitId,
+  property: { owner: { status: 'ACTIVE' } },
+  listings: { some: APPROVED_LISTING },
+});
+
+/** A unit a student may apply to, with its approved listing for the page (404 otherwise). */
 export async function getApplyableUnit(unitId) {
-  // TODO(A3): require an APPROVED listing for this unit instead of an active landlord.
   const unit = await prisma.unit.findFirst({
-    where: { id: unitId, property: { owner: { status: 'ACTIVE' } } },
+    where: applyableUnit(unitId),
     select: {
       id: true,
       label: true,
@@ -397,10 +411,12 @@ export async function getApplyableUnit(unitId) {
       rentCents: true,
       status: true,
       property: { select: { name: true, city: true } },
+      listings: { where: APPROVED_LISTING, select: { id: true, title: true }, take: 1 },
     },
   });
   if (!unit) throw notFound();
-  return unit;
+  const { listings, ...rest } = unit;
+  return { ...rest, listing: listings[0] };
 }
 
 /** Every application of every group the student is in (expired offers updated first). */
@@ -474,9 +490,8 @@ export async function apply(user, unitId, groupId, now = new Date()) {
     const g = await lockGroupForApplying(tx, user, groupId); // 404 if not an accepted member
     await lockUnit(tx, unitId);
 
-    // TODO(A3): require an APPROVED listing for this unit instead of an active landlord.
     const unit = await tx.unit.findFirst({
-      where: { id: unitId, property: { owner: { status: 'ACTIVE' } } },
+      where: applyableUnit(unitId), // an APPROVED listing and an ACTIVE landlord
       select: { id: true, beds: true, bedrooms: true, status: true },
     });
     if (!unit) throw notFound();
@@ -734,6 +749,7 @@ async function acceptInTx(tx, user, id, now) {
       bedrooms: true,
       status: true,
       property: { select: { owner: { select: { status: true } } } },
+      listings: { where: APPROVED_LISTING, select: { id: true }, take: 1 },
     },
   });
   const fit = groupFitsUnit(g.memberCount, unit);
@@ -741,9 +757,13 @@ async function acceptInTx(tx, user, id, now) {
   if (unit.status !== 'AVAILABLE') {
     throw conflict('This unit isn’t available any more.', 'UNIT_NOT_AVAILABLE');
   }
-  // TODO(A3): also require the unit's listing to still be APPROVED.
   if (unit.property.owner.status !== 'ACTIVE') {
     throw conflict('This landlord’s account isn’t active right now.', 'LANDLORD_NOT_ACTIVE');
+  }
+  // Archiving a listing closes its open applications (closeForArchivedListing), so
+  // this is a second line of defence: never lease a unit that isn't listed.
+  if (unit.listings.length === 0) {
+    throw conflict('This listing isn’t active any more.', 'LISTING_NOT_APPROVED');
   }
 
   await tx.unit.update({ where: { id: unit.id }, data: { status: 'LEASED' } });
@@ -833,4 +853,64 @@ async function notifyClosed(tx, user, closed, accepted) {
       link: c.landlordLink,
     });
   }
+}
+
+// ---------------------------------------------------------------------------
+// When a listing is archived (A3)
+// ---------------------------------------------------------------------------
+
+export const CLOSE_REASON_LISTING_ARCHIVED = 'The listing was taken down';
+
+/** How many open applications a unit has (the listing page warns before archiving). */
+export function countOpenForUnit(unitId) {
+  return prisma.application.count({ where: { unitId, status: { in: OPEN_STATES } } });
+}
+
+/**
+ * The unit's listing is being archived: close every open application for the
+ * unit, each with a SYSTEM event and a notification to its group, so nobody is
+ * left holding an application (or an offer) for a place that is off the market.
+ *
+ * Runs in the CALLER's transaction (listing.service.js), so the applications
+ * close exactly when the listing is archived, or not at all.
+ *
+ * Locks: the unit row first (apply, make offer, and accept take it too, so none
+ * of them can run halfway through this), then the open applications in id order.
+ * `FOR UPDATE` re-reads each row after waiting, so an application that was
+ * withdrawn or rejected a moment ago is skipped, never overwritten.
+ * @param {object} tx  the caller's Prisma transaction client
+ * @param {string} unitId
+ * @returns {Promise<number>} how many applications were closed
+ */
+export async function closeForArchivedListing(tx, unitId) {
+  await lockUnit(tx, unitId);
+  const open = await tx.$queryRaw`
+    SELECT id, status::text AS status
+    FROM applications
+    WHERE unit_id = ${unitId}::uuid AND status::text = ANY(${OPEN_STATES})
+    ORDER BY id
+    FOR UPDATE`;
+  for (const app of open) {
+    const close = canTransition(app.status, STATES.CLOSED, ACTORS.SYSTEM);
+    if (!close.allowed) throw refusalError(close); // can't happen for open states; never skip silently
+    await tx.application.update({ where: { id: app.id }, data: { status: STATES.CLOSED } });
+    await tx.applicationEvent.create({
+      data: {
+        applicationId: app.id,
+        actorId: null,
+        actorType: ACTORS.SYSTEM,
+        fromStatus: app.status,
+        toStatus: STATES.CLOSED,
+        comment: CLOSE_REASON_LISTING_ARCHIVED,
+      },
+    });
+    const c = await noticeContext(tx, app.id);
+    await notify(tx, {
+      recipientIds: c.memberIds,
+      type: N.APPLICATION_CLOSED,
+      message: `Your group’s application for ${c.place} was closed: the listing was taken down.`,
+      link: c.groupLink,
+    });
+  }
+  return open.length;
 }

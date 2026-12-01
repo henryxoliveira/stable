@@ -32,6 +32,12 @@ export const NOTIFICATION_TYPES = Object.freeze({
   APPLICATION_CLOSED: 'APPLICATION_CLOSED',
   OFFER_EXPIRED: 'OFFER_EXPIRED',
   GROUP_INVITE: 'GROUP_INVITE',
+  // Listings (A3): a landlord submitting tells the admins; an admin's decision tells the landlord.
+  LISTING_SUBMITTED: 'LISTING_SUBMITTED',
+  LISTING_APPROVED: 'LISTING_APPROVED',
+  LISTING_CHANGES_REQUESTED: 'LISTING_CHANGES_REQUESTED',
+  LISTING_REJECTED: 'LISTING_REJECTED',
+  LISTING_ARCHIVED: 'LISTING_ARCHIVED',
 });
 
 /** How many notifications the page shows (newest first). */

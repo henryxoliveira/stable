@@ -1,0 +1,54 @@
+<%- include('../partials/header', { title: 'Review listings' }) %>
+<%
+  /** How a decision reads in the list: "ada@scu.edu approved “Sunny 2-bedroom”". */
+  const DECISION_VERBS = {
+    APPROVED: 'approved',
+    CHANGES_REQUESTED: 'asked for changes to',
+    REJECTED: 'rejected',
+    ARCHIVED: 'archived',
+  };
+%>
+<p><a href="/dashboard/admin">← Admin dashboard</a></p>
+<h1>Review listings</h1>
+<p class="muted">Students only see a listing after an admin approves it. The oldest submission is first.
+  <a href="/listings">See all listings</a>.</p>
+
+<section class="card">
+  <h2>Waiting for review</h2>
+  <% if (waiting.length === 0) { %>
+    <p class="muted">Nothing is waiting.</p>
+  <% } else { %>
+    <ul class="rows listing-rows">
+      <% waiting.forEach((listing) => { %>
+        <li>
+          <span>
+            <a href="/listings/<%= listing.id %>"><%= listing.title %></a><br>
+            <span class="muted"><%= listing.property.name %>, <%= listing.unit.label %> ·
+              <%= formatCents(listing.unit.rentCents) %> per month · <%= listing.ownerEmail %></span><br>
+            <span class="muted">Submitted <%= formatPacific(listing.submittedAt) %></span>
+          </span>
+          <span class="actions"><a class="btn small" href="/listings/<%= listing.id %>">Review</a></span>
+        </li>
+      <% }) %>
+    </ul>
+  <% } %>
+</section>
+
+<section class="card">
+  <h2>Recent decisions</h2>
+  <% if (decisions.length === 0) { %>
+    <p class="muted">No decisions yet.</p>
+  <% } else { %>
+    <ul class="rows listing-rows">
+      <% decisions.forEach((d) => { %>
+        <li>
+          <span><%= d.actor.email %> <%= DECISION_VERBS[d.toStatus] %>
+            <a href="/listings/<%= d.listing.id %>">“<%= d.listing.title %>”</a>
+            <% if (d.comment) { %><span class="muted">· “<%= d.comment %>”</span><% } %></span>
+          <span class="actions muted"><%= formatPacific(d.createdAt) %></span>
+        </li>
+      <% }) %>
+    </ul>
+  <% } %>
+</section>
+<%- include('../partials/footer') %>

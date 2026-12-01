@@ -19,6 +19,7 @@
 import { prisma } from '../db/prisma.js';
 import { assertOwnership } from '../middleware/authorize.js';
 import { conflict, forbidden } from '../utils/httpError.js';
+import { LIVE_STATES } from './listing.workflow.js';
 
 /**
  * Throw unless `user` may change `property`: 404 if they can't even see it,
@@ -31,6 +32,11 @@ function assertCanEdit(user, property) {
 }
 
 const UNIT_ORDER = { label: 'asc' };
+/** A unit's live listing (at most one, see listing.workflow.js), for the property page. */
+const LIVE_LISTING = {
+  where: { status: { in: [...LIVE_STATES] } },
+  select: { id: true, title: true, status: true },
+};
 const FLOOR_PLAN_ORDER = { name: 'asc' };
 /** Returned with a saved floor plan, so the caller knows which property page to go back to. */
 const PLAN_UNIT = { unit: { select: { propertyId: true } } };
@@ -68,7 +74,10 @@ export async function getProperty(user, id) {
     where: { id },
     include: {
       owner: { select: { email: true } },
-      units: { orderBy: UNIT_ORDER, include: { floorPlans: { orderBy: FLOOR_PLAN_ORDER } } },
+      units: {
+        orderBy: UNIT_ORDER,
+        include: { floorPlans: { orderBy: FLOOR_PLAN_ORDER }, listings: LIVE_LISTING },
+      },
     },
   });
   return assertOwnership(user, property);
