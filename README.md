@@ -64,6 +64,7 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 | Server-side sessions in Postgres; login required for everything but the allow-list              | ✅     |
 | Role and account-status checks; record-ownership helper                                         | ✅     |
 | First-admin seed script (idempotent)                                                            | ✅     |
+| Demo listings script: 8 invented properties near SCU, approved and on the map (safe to re-run)  | ✅     |
 | Admin: approve or reject landlord accounts; promote admins                                      | ✅     |
 | Landlord: properties, units, floor plans; listings drafted and submitted for review             | ✅     |
 | Admin review queue for listings: approve, return with a comment, or reject                      | ✅     |
@@ -845,6 +846,7 @@ cp .env.example .env              # then edit .env with YOUR values
    ```bash
    npm run db:deploy                # apply migrations to DATABASE_URL
    npm run seed:admin               # creates ADMIN_EMAIL / ADMIN_PASSWORD admin (safe to re-run)
+   npm run seed:demo                # optional: 8 invented properties with approved listings (safe to re-run)
    npm run dev                      # http://localhost:8080
    ```
 4. **Tests:** `npm test` (applies migrations to `DATABASE_URL_TEST` first). Lint: `npm run lint`.
@@ -950,6 +952,29 @@ gcloud run jobs deploy stable-seed-admin --image $IMAGE --region REGION --servic
   --set-secrets DATABASE_URL=DATABASE_URL:latest,ADMIN_PASSWORD=ADMIN_PASSWORD:latest \
   --command node --args scripts/seed-admin.js
 gcloud run jobs execute stable-seed-admin --region REGION --wait   # re-running is harmless
+```
+
+### Optional: demo listings
+
+`scripts/seed-demo.js` adds a demo landlord (`demo-landlord@example.com`), 8 properties near SCU with 11 units
+between them, and one approved listing per unit, so the list, the filters, and the map have something to show.
+Every name, address, price, and description in `scripts/demo-data.js` was **made up by the team**; nothing is
+copied or scraped from any site, and each description says it is a demo.
+
+- **Safe to run again, and on a database with real data.** It only adds rows that are missing. It never updates
+  or deletes anything, so an edited property keeps its edits and an archived demo listing stays archived. It only
+  looks at properties owned by the demo landlord.
+- **It needs an admin to exist first** (`seed:admin`). Each listing gets the same three history rows a real one
+  has (drafted and submitted by the landlord, approved by an admin), and the approval is recorded under the
+  first admin with the note "Demo listing added by the seed:demo script".
+- **The demo landlord can't be logged in to** unless `DEMO_LANDLORD_PASSWORD` (12+ characters) is set the first
+  time the script runs. Otherwise the account gets a random password nobody knows. A later run never resets it.
+
+```bash
+gcloud run jobs deploy stable-seed-demo --image $IMAGE --region REGION --service-account $SA \
+  --set-secrets DATABASE_URL=DATABASE_URL:latest \
+  --command node --args scripts/seed-demo.js
+gcloud run jobs execute stable-seed-demo --region REGION --wait   # re-running adds nothing
 ```
 
 ### Persistence check (do after each feature deploy)
@@ -1230,8 +1255,15 @@ browser with its own cookies.
 | 240 | Student dashboard and list of listings link to the map                                                        | S                    | links present; the list's link keeps its filters                                                                                    | ✅ pass (automated)         |
 | 241 | Security headers on the map page                                                                              | S                    | images also allowed from OpenStreetMap's tile server; scripts from this site only; referrer policy still `no-referrer`              | ✅ pass (automated)         |
 | 242 | Leaflet files and the map script; how the script writes text and asks for tiles                               | anonymous, unit test | served from this site; no `innerHTML`; tiles sent with the site's origin as Referer                                                 | ✅ pass (automated)         |
+| 243 | The demo data: 8 properties, each within 3 miles of SCU; every unit and listing against the form rules        | unit test            | unique names; real coordinates; each description says it is a demo; all pass the listing form's checks                              | ✅ pass (automated)         |
+| 244 | `seed:demo` with no admin; then with the demo email already used by a student                                 | script               | "needs-admin" / "conflict"; nothing created or changed either time                                                                  | ✅ pass (automated)         |
+| 245 | `seed:demo` first run, then a second run                                                                      | script, admin        | 8 properties, 11 units, 11 approved listings with a 3-step history under the admin; the second run adds and changes nothing         | ✅ pass (automated)         |
+| 246 | `seed:demo` after one demo listing was archived and another removed                                           | script               | only the missing one is added; the archived one stays archived                                                                      | ✅ pass (automated)         |
+| 247 | `seed:demo` next to another landlord's property with the same name                                            | script, L            | their property is untouched and gets no units                                                                                       | ✅ pass (automated)         |
+| 248 | Demo landlord login with and without a password; a second run with a new password; a short password           | script               | can log in only with the first password given; never reset; a short one is refused                                                  | ✅ pass (automated)         |
+| 249 | Student browses after `seed:demo`                                                                             | S                    | all 11 in the list with distances under 3 mi, all 11 as map pins, and the distance filter finds some                                | ✅ pass (automated)         |
 
-Latest run (local, 2026-11-30): **570 tests, 25 files, all passing.**
+Latest run (local, 2026-11-30): **580 tests, 26 files, all passing.**
 
 ## Security review
 
@@ -1270,7 +1302,8 @@ time. None is reachable from HTTP requests.
 
 ## Known limitations
 
-- Prototype only: no connection to SCU's real housing systems, and listings are team-seeded demo data.
+- Prototype only: no connection to SCU's real housing systems, and listings are team-seeded demo data
+  (`npm run seed:demo`: invented places, not real rentals).
 - Rate-limit counters are in memory per Cloud Run instance, so the effective limit scales with the number of instances.
 - Registration reveals whether an email is already registered (409). That's acceptable for a prototype; a production
   system would send a verification email instead.
@@ -1385,4 +1418,4 @@ the application state machine, offers, and the cost calculator.
 | ✅ A3. Listing state machine + admin review queue with comments                     | ✅ B3. Application schema + state machine + `application_events`                     |
 | A4. GCS uploads: ✅ listing photos, floor plan images · next: application documents | ✅ B4. Landlord review actions (document upload comes with A4)                       |
 | ✅ A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters   | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
-| A6. Seeded demo listings (`seed:demo`) + saved listings                             | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |
+| A6. ✅ seeded demo listings (`seed:demo`) · next: saved listings                    | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |

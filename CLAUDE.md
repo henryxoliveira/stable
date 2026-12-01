@@ -38,7 +38,7 @@ npm run db:migrate -- --name <change>   # create + apply a migration (dev DB onl
 npm run db:deploy          # apply pending migrations (prod / Cloud Run Job)
 npm run db:test:deploy     # apply migrations to the test DB
 npm run seed:admin         # create first admin from ADMIN_EMAIL/ADMIN_PASSWORD (idempotent)
-npm run seed:demo          # demo listings (placeholder)
+npm run seed:demo          # 8 invented properties with approved listings (idempotent; needs an admin first)
 ```
 
 ## Stack
