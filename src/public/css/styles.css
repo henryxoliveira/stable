@@ -277,6 +277,21 @@ a.btn {
   align-items: center;
   gap: 1rem;
 }
+.filters .actions .btn {
+  margin-top: 0;
+}
+/* The map page (A5). Leaflet needs the map element to have a height. */
+#map {
+  height: min(70vh, 620px);
+  border-radius: var(--radius);
+  border: 1px solid #ddd6c6;
+}
+.map-popup a {
+  font-weight: 600;
+}
+.map-popup p {
+  margin: 0.25rem 0 0;
+}
 /* Listing photos (A4): a thumbnail on each card, and a grid on the listing page. */
 .listing-thumb {
   display: block;

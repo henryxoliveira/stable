@@ -56,7 +56,10 @@ npm run seed:demo          # demo listings (placeholder)
   from the file's first bytes (`src/utils/fileType.js`), 5 MB cap. Files are only sent by routes that check
   access first (`src/services/photo.service.js`). Multipart forms send the CSRF token in the `x-csrf-token`
   header (`src/public/js/upload-form.js`), because the body isn't parsed yet when CSRF is checked.
-- Map (planned): Leaflet + OpenStreetMap tiles, fed by a login-protected JSON endpoint.
+- Map: `/map` (students). Leaflet 1.9.4 is vendored in `src/public/vendor/leaflet/`; `src/public/js/map.js` draws
+  the pins from `GET /api/map/listings`, which reuses the list's rows and filters (`browseRows()` in
+  `listing.service.js`). Distances come from `src/utils/geo.js` (haversine, from `SCU_LOCATION`). The CSP allows
+  images from `https://tile.openstreetmap.org` and nothing else new.
 - Tests: Vitest + Supertest against `DATABASE_URL_TEST` (separate Neon branch, or Postgres in CI).
 - Deploy: Dockerfile → Cloud Run. Migrations run as a Cloud Run Job (`npx prisma migrate deploy`) before deploy.
 
