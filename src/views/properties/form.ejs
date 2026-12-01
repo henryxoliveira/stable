@@ -28,7 +28,9 @@
 
   <fieldset>
     <legend>Map location (optional)</legend>
-    <p class="muted">Used by the map later. Right-click the place in a map app to copy its coordinates.</p>
+    <p class="muted">Add a map location so students can find this place on the map and when they search by
+      distance from campus. Without one, the listing still shows in the list, but not on the map or in distance
+      searches. Right-click the place in a map app to copy its coordinates.</p>
     <label for="latitude">Latitude</label>
     <input id="latitude" name="latitude" type="text" inputmode="decimal" placeholder="37.3496" value="<%= values.latitude ?? '' %>">
     <%- include('../partials/field-error', { field: 'latitude' }) %>

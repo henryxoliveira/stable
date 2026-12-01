@@ -325,6 +325,18 @@ export async function listForViewer(user, filters = {}) {
   return listings.map((listing) => present(listing, viewerRole(user, listing)));
 }
 
+/**
+ * How many listings a distance filter left out only because their property has no
+ * map location (they match every other filter). 0 when there is no distance filter.
+ * The browse page says so, instead of those listings vanishing without a word.
+ * @param {{ maxRentCents?: number, maxMiles?: number, minBeds?: number }} [filters]
+ */
+export async function countWithoutLocation(user, filters = {}) {
+  if (filters.maxMiles === undefined) return 0;
+  const rows = await browseRows(user, { ...filters, maxMiles: undefined });
+  return rows.filter((row) => row.unit.property.latitude === null).length;
+}
+
 /** How many listings a student could browse with no filters ("3 of 12 listings"). */
 export function countBrowsable(user) {
   const visible = visibleTo(user);
