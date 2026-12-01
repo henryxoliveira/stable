@@ -227,7 +227,9 @@ same moves. If you change the diagram, the test fails until the code matches (an
     cost calculator's `splitCents()`. It assumes every bed is taken.
   - _Distance_ is worked out on the server with the haversine formula (`src/utils/geo.js`) from the latitude and
     longitude on the property, measured from one fixed point on campus. It is a straight line, not a walking
-    route. A property with no map location shows no distance and is left out when filtering by distance.
+    route. A property with no map location shows no distance and is left out when filtering by distance; the
+    page then says how many listings were left out that way (the API returns it as `withoutLocation`), and the
+    landlord's property form explains that a location is what puts a place on the map and in distance searches.
   - Filters only narrow what a student may already see: approved, landlord active, unit still available. That
     part and "fits at least N people" are in the database query; price per person and distance are worked out
     per row afterwards.
@@ -1218,6 +1220,8 @@ browser with its own cookies.
 | 237 | Filter form: filled-in boxes, the match count, clear link, nothing matching | S, L | "1 of 2 listings"; a clear link; "No listings match these filters" | ✅ pass (automated) |
 | 238 | Map data: located and unlocated listings; with filters; a bad filter | S, L | one pin per located listing with price, beds, and distance; filters apply; 400 | ✅ pass (automated) |
 | 239 | Map data asked for by a landlord, an admin, and a logged-out visitor | L, admin, anonymous | 403 / 403 / 401 | ✅ pass (automated) |
+| 240 | Distance filter with two unlocated listings, with and without a price filter; no distance filter | S, L | "2 listings have no map location…" (1 with the price filter); nothing said without a distance filter | ✅ pass (automated) |
+| 241 | Landlord's property form | L | explains what a map location is used for | ✅ pass (automated) |
 
 | #                                                                     | Scenario | Accounts used | Expected | Actual |
 | --------------------------------------------------------------------- | -------- | ------------- | -------- | ------ |
