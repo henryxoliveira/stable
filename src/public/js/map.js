@@ -23,7 +23,7 @@
     link.href = listing.url; // a path on this site, built by the server from the listing id
     link.textContent = listing.title;
     const price = document.createElement('p');
-    price.textContent = `About ${dollars.format(listing.perPersonCents / 100)} each with ${listing.beds}`;
+    price.textContent = `About ${dollars.format(listing.perPersonCents / 100)} each with ${listing.beds}, utilities and parking included`;
     const distance = document.createElement('p');
     distance.textContent = `${listing.distanceMiles.toFixed(1)} mi from SCU`;
     box.append(link, price, distance);

@@ -11,7 +11,7 @@
     <% if (saved && !showRemove) { %><span class="badge saved">Saved</span><% } %></h2>
   <p class="muted"><%= listing.property.name %> · <%= listing.property.city %></p>
   <p class="price"><strong><%= formatCents(listing.unit.rentCents) %></strong> per month</p>
-  <p class="muted">About <%= formatCents(listing.costs.perPersonCents) %> each with <%= listing.costs.people %>
+  <p class="muted">About <%= formatCents(listing.costs.perPersonCents) %> each with <%= listing.costs.people %>, utilities and parking included
     <% if (listing.distanceMiles !== null) { %>· <span class="nowrap"><%= listing.distanceMiles.toFixed(1) %> mi from SCU</span><% } %></p>
   <p><%- include('_facts', { unit: listing.unit }) %></p>
   <p class="muted"><span class="nowrap">Available <%= formatDateOnly(listing.availableFrom) %></span> ·
