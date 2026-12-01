@@ -335,6 +335,10 @@ a.btn {
   background: #fdf3df;
   color: #6b4a08;
 }
+.badge.saved {
+  background: #fdf3df;
+  color: #6b4a08;
+}
 .badge.leased {
   background: var(--pine-dark);
   color: #fff;

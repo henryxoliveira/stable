@@ -8,6 +8,7 @@
 import * as listings from '../services/listing.service.js';
 import { STATE_LABELS } from '../services/listing.workflow.js';
 import { MAX_PHOTOS_PER_LISTING } from '../services/photo.service.js';
+import { savedIds } from '../services/savedListing.service.js';
 import { HttpError } from '../utils/httpError.js';
 import { formatCents } from '../utils/money.js';
 import { wantsJson } from '../utils/request.js';
@@ -49,13 +50,15 @@ function filterQueryString(values) {
 async function renderBrowse(req, res, { status = 200, errors = {}, values = req.query } = {}) {
   // With a bad filter nothing is listed: the person fixes the box first.
   const hasErrors = Object.keys(errors).length > 0;
-  const [list, total] = await Promise.all([
+  const [list, total, saved] = await Promise.all([
     hasErrors ? [] : listings.listForViewer(req.user, filtersOf(req)),
     listings.countBrowsable(req.user),
+    savedIds(req.user),
   ]);
   const filterQuery = filterQueryString(values);
   res.status(status).render('listings/browse', {
     listings: list,
+    savedIds: saved, // a Set of listing ids, for the "Saved" mark on each card
     total,
     filtered: filterQuery !== '',
     filterQuery,
@@ -134,8 +137,11 @@ export async function apiQueue(req, res) {
 /** The listing page. Also shown again (400/409) when a move made from it is refused. */
 async function renderShow(req, res, { status = 200, errors = {}, values = {} } = {}) {
   const listing = await listings.getForViewer(req.user, req.valid.id);
+  // Students get a Save / Remove button; nobody else has saved listings.
+  const isSaved = req.user.role === 'STUDENT' && (await savedIds(req.user)).has(listing.id);
   res.status(status).render('listings/show', {
     listing,
+    isSaved,
     errors,
     values,
     // false when the server has no file store: the page says so instead of showing the form

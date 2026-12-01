@@ -57,6 +57,9 @@ export const listingSchema = z.object({
 
 export const listingIdParams = z.object({ id: z.uuid({ error: 'Invalid id.' }) });
 
+/** The "remove from saved" form says which page it is on, so the browser can return there. */
+export const unsaveBody = z.object({ from: z.enum(['listing', 'saved']).optional() });
+
 /** One photo of one listing: /listings/:id/photos/:photoId */
 export const photoIdParams = z.object({
   id: z.uuid({ error: 'Invalid id.' }),

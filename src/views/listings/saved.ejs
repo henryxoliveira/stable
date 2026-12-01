@@ -1,0 +1,17 @@
+<%- include('../partials/header', { title: 'Saved listings' }) %>
+<p><a href="/dashboard/student">← Student dashboard</a></p>
+<h1>Saved listings</h1>
+<p class="muted">Your own short list, newest first. Only you can see it. A listing that is taken down disappears
+  from here too. <a href="/listings">Browse all listings</a>.</p>
+
+<% if (listings.length === 0) { %>
+  <section class="card"><p class="muted">You haven't saved any listings yet. Open a listing and choose
+    "Save this listing".</p></section>
+<% } else { %>
+  <div class="listing-grid">
+    <% listings.forEach((listing) => { %>
+      <%- include('_card', { listing, saved: true, showRemove: true }) %>
+    <% }) %>
+  </div>
+<% } %>
+<%- include('../partials/footer') %>

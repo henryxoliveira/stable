@@ -51,6 +51,7 @@ model User {
   groupEvents       GroupEvent[]
   costEstimates     CostEstimate[]
   leaseSummaries    LeaseSummary[]
+  savedListings     SavedListing[]
   applicationEvents ApplicationEvent[]
   notifications     Notification[]
 
@@ -181,9 +182,10 @@ model Listing {
   createdAt     DateTime      @default(now()) @map("created_at")
   updatedAt     DateTime      @updatedAt @map("updated_at")
 
-  unit   Unit           @relation(fields: [unitId], references: [id])
-  events ListingEvent[]
-  photos ListingPhoto[]
+  unit    Unit           @relation(fields: [unitId], references: [id])
+  events  ListingEvent[]
+  photos  ListingPhoto[]
+  savedBy SavedListing[]
 
   @@index([unitId])
   @@index([status, submittedAt])
@@ -230,6 +232,22 @@ model ListingPhoto {
 
   @@index([listingId, position])
   @@map("listing_photos")
+}
+
+/// A listing a student saved to come back to (roadmap A6). One row per student
+/// per listing (the primary key), so saving twice can't make two. Saving gives no
+/// extra access: the Saved page still filters by what the student may see.
+model SavedListing {
+  userId    String   @map("user_id") @db.Uuid
+  listingId String   @map("listing_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing Listing @relation(fields: [listingId], references: [id])
+
+  @@id([userId, listingId])
+  @@index([listingId])
+  @@map("saved_listings")
 }
 
 /// Server-side sessions, owned by connect-pg-simple (express-session store).

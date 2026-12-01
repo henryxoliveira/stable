@@ -12,6 +12,7 @@ import * as groups from '../controllers/groups.controller.js';
 import * as props from '../controllers/properties.controller.js';
 import * as listings from '../controllers/listings.controller.js';
 import * as photos from '../controllers/photos.controller.js';
+import * as saved from '../controllers/saved.controller.js';
 import * as floorPlanImages from '../controllers/floorPlanImages.controller.js';
 import * as admin from '../controllers/admin.controller.js';
 import * as notifications from '../controllers/notifications.controller.js';
@@ -30,6 +31,7 @@ import {
   listingIdParams,
   listingSchema,
   photoIdParams,
+  unsaveBody,
 } from '../validation/listing.schemas.js';
 import { promoteSchema, rejectSchema, userIdParams } from '../validation/admin.schemas.js';
 import {
@@ -224,6 +226,19 @@ router.post(
 router.post(
   ['/listings/:id/archive', '/api/listings/:id/archive'],
   ...listingMove('archive', landlordOrAdmin),
+);
+
+// Saved listings (A6): a student's own bookmarks. Students only; the service
+// checks the listing is one they may see (404) and filters every query by their id.
+router.get('/saved', requireRole('STUDENT'), saved.index);
+router.get('/api/saved', requireRole('STUDENT'), saved.apiIndex);
+router.post('/listings/:id/save', requireRole('STUDENT'), listingId, saved.save);
+router.post(
+  '/listings/:id/unsave',
+  requireRole('STUDENT'),
+  listingId,
+  validate(unsaveBody),
+  saved.unsave,
 );
 
 // Listing photos (A4). The owner adds or removes them while the listing is editable;
