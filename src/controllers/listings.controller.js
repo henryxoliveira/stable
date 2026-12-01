@@ -7,6 +7,7 @@
  */
 import * as listings from '../services/listing.service.js';
 import { STATE_LABELS } from '../services/listing.workflow.js';
+import { MAX_PHOTOS_PER_LISTING } from '../services/photo.service.js';
 import { HttpError } from '../utils/httpError.js';
 import { formatCents } from '../utils/money.js';
 import { wantsJson } from '../utils/request.js';
@@ -59,7 +60,15 @@ export async function apiQueue(req, res) {
 /** The listing page. Also shown again (400/409) when a move made from it is refused. */
 async function renderShow(req, res, { status = 200, errors = {}, values = {} } = {}) {
   const listing = await listings.getForViewer(req.user, req.valid.id);
-  res.status(status).render('listings/show', { listing, errors, values, ...viewHelpers });
+  res.status(status).render('listings/show', {
+    listing,
+    errors,
+    values,
+    // false when the server has no file store: the page says so instead of showing the form
+    uploadsEnabled: Boolean(req.app.locals.storage),
+    maxPhotos: MAX_PHOTOS_PER_LISTING,
+    ...viewHelpers,
+  });
 }
 
 /** GET /listings/:id */

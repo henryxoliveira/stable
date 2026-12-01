@@ -10,6 +10,9 @@
   <div class="listing-grid">
     <% listings.forEach((listing) => { %>
       <article class="card listing-card">
+        <% if (listing.photos.length > 0) { %>
+          <a href="/listings/<%= listing.id %>"><img class="listing-thumb" src="<%= listing.photos[0].url %>" alt="" loading="lazy"></a>
+        <% } %>
         <h2><a href="/listings/<%= listing.id %>"><%= listing.title %></a></h2>
         <p class="muted"><%= listing.property.name %> · <%= listing.property.city %></p>
         <p class="price"><strong><%= formatCents(listing.unit.rentCents) %></strong> per month</p>

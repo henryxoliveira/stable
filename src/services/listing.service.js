@@ -61,7 +61,7 @@ export const MOVES = Object.freeze({
 /** Target status → URL slug (for the buttons). */
 const SLUG_FOR_STATE = Object.fromEntries(Object.entries(MOVES).map(([slug, m]) => [m.to, slug]));
 
-/** The unit, its property, the landlord, and the floor plans: what every page shows. */
+/** The unit, its property, the landlord, the floor plans, and the photos: what every page shows. */
 const DETAIL_INCLUDE = {
   unit: {
     include: {
@@ -69,6 +69,7 @@ const DETAIL_INCLUDE = {
       floorPlans: { orderBy: { name: 'asc' } },
     },
   },
+  photos: { orderBy: { position: 'asc' }, select: { id: true } },
 };
 /** The audit trail. Loaded for the landlord and admins only, never for students. */
 const EVENTS_INCLUDE = {
@@ -91,6 +92,9 @@ export function visibleTo(user) {
   if (user.role === 'LANDLORD') return { unit: { property: { ownerId: user.id } } };
   return { status: S.APPROVED, unit: { property: { owner: { status: 'ACTIVE' } } } };
 }
+
+/** The address a listing photo is served from (photo.service.js checks who may load it). */
+export const photoUrl = (listingId, photoId) => `/listings/${listingId}/photos/${photoId}`;
 
 /** How `user` relates to a listing they are allowed to see. */
 function viewerRole(user, listing) {
@@ -197,6 +201,8 @@ function present(listing, role, { openApplications = 0 } = {}) {
     description: listing.description,
     availableFrom: listing.availableFrom.toISOString().slice(0, 10), // "2027-09-01"
     leaseMonths: listing.leaseMonths,
+    // In upload order; the first one is the thumbnail on the list of listings.
+    photos: listing.photos.map((p) => ({ id: p.id, url: photoUrl(listing.id, p.id) })),
     unit: {
       id: unit.id,
       label: unit.label,

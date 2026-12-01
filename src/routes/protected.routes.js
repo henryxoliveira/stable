@@ -11,6 +11,7 @@ import * as dashboard from '../controllers/dashboard.controller.js';
 import * as groups from '../controllers/groups.controller.js';
 import * as props from '../controllers/properties.controller.js';
 import * as listings from '../controllers/listings.controller.js';
+import * as photos from '../controllers/photos.controller.js';
 import * as admin from '../controllers/admin.controller.js';
 import * as notifications from '../controllers/notifications.controller.js';
 import { requireActiveAccount, requireRole } from '../middleware/auth.js';
@@ -26,6 +27,7 @@ import {
   MOVE_BODIES as LISTING_MOVE_BODIES,
   listingIdParams,
   listingSchema,
+  photoIdParams,
 } from '../validation/listing.schemas.js';
 import { promoteSchema, rejectSchema, userIdParams } from '../validation/admin.schemas.js';
 import {
@@ -43,7 +45,7 @@ import {
   estimateIdParams,
 } from '../validation/cost.schemas.js';
 import { leaseIdParams } from '../validation/leaseTerms.schema.js';
-import { receiveLeaseUpload, requirePdf } from '../middleware/upload.js';
+import { receiveImageUpload, receiveLeaseUpload, requirePdf } from '../middleware/upload.js';
 import { leaseSummaryLimit } from '../middleware/rateLimit.js';
 import {
   MOVE_BODIES,
@@ -193,6 +195,22 @@ router.post(
   ['/listings/:id/archive', '/api/listings/:id/archive'],
   ...listingMove('archive', landlordOrAdmin),
 );
+
+// Listing photos (A4). The owner adds or removes them while the listing is editable;
+// anyone who may see the listing may load a photo (photo.service.js filters in the
+// query, so everyone else gets 404). Upload order: landlord? → valid id → may this
+// landlord add a photo here? → only then read the file into memory (≤ 5 MB) → save.
+const photoId = validate(photoIdParams, { source: 'params' });
+router.post(
+  '/listings/:id/photos',
+  landlord,
+  listingId,
+  photos.checkCanAdd,
+  receiveImageUpload('photo'),
+  photos.create,
+);
+router.post('/listings/:id/photos/:photoId/delete', landlord, photoId, photos.remove);
+router.get('/listings/:id/photos/:photoId', photoId, photos.show);
 
 // The admin review queue: approve, return with a comment, or reject.
 router.get('/admin/listings', adminOnly, listings.queue);

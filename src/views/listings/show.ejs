@@ -105,6 +105,8 @@
   </section>
 <% } %>
 
+<%- include('_photos', { listing, canManage: isOwner && listing.viewer.canEdit, uploadsEnabled, maxPhotos }) %>
+
 <%# ---- The public details: what students read ---- %>
 <section class="card">
   <h2>About this place</h2>

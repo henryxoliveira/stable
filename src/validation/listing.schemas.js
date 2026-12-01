@@ -56,6 +56,12 @@ export const listingSchema = z.object({
 
 export const listingIdParams = z.object({ id: z.uuid({ error: 'Invalid id.' }) });
 
+/** One photo of one listing: /listings/:id/photos/:photoId */
+export const photoIdParams = z.object({
+  id: z.uuid({ error: 'Invalid id.' }),
+  photoId: z.uuid({ error: 'Invalid id.' }),
+});
+
 /** A typed comment: "" / spaces → undefined ("no comment"), and plain line breaks. */
 const cleanComment = (v) =>
   typeof v === 'string' && v.trim() === '' ? undefined : plainLineBreaks(v);

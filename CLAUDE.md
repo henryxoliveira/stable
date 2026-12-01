@@ -51,7 +51,11 @@ npm run seed:demo          # demo listings (placeholder)
   or extend the CSP deliberately), csrf-sync (synchronizer token in session: forms send `_csrf`, fetch sends
   `x-csrf-token`), express-rate-limit on login/register, zod validation.
 - Cookies: HttpOnly, SameSite=Lax, Secure in production (`trust proxy` is set for Cloud Run).
-- Files (planned): multer memory storage → `@google-cloud/storage`, bucket `GCS_BUCKET`, type + size checks.
+- Files: multer memory storage → the file store (`src/services/storage.service.js`: the private `GCS_BUCKET`
+  bucket in production, memory in dev and tests; inject one with `createApp({ storage })`). The type is decided
+  from the file's first bytes (`src/utils/fileType.js`), 5 MB cap. Files are only sent by routes that check
+  access first (`src/services/photo.service.js`). Multipart forms send the CSRF token in the `x-csrf-token`
+  header (`src/public/js/upload-form.js`), because the body isn't parsed yet when CSRF is checked.
 - Map (planned): Leaflet + OpenStreetMap tiles, fed by a login-protected JSON endpoint.
 - Tests: Vitest + Supertest against `DATABASE_URL_TEST` (separate Neon branch, or Postgres in CI).
 - Deploy: Dockerfile → Cloud Run. Migrations run as a Cloud Run Job (`npx prisma migrate deploy`) before deploy.

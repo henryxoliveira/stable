@@ -1,0 +1,45 @@
+<%#
+  The photos of a listing. Everyone who may see the listing sees the pictures.
+  `canManage` (the owner, while the listing is editable) adds the upload form and
+  a remove button under each photo.
+  Needs: listing, canManage, uploadsEnabled, maxPhotos.
+%>
+<% if (listing.photos.length > 0 || canManage) { %>
+  <section class="card">
+    <h2>Photos</h2>
+    <% if (listing.photos.length === 0) { %>
+      <p class="muted">No photos yet. Listings with photos are easier for students to picture.</p>
+    <% } else { %>
+      <ul class="photo-grid">
+        <% listing.photos.forEach((photo, i) => { %>
+          <li>
+            <a href="<%= photo.url %>"><img src="<%= photo.url %>" alt="Photo <%= i + 1 %> of <%= listing.title %>" loading="lazy"></a>
+            <% if (canManage) { %>
+              <form method="post" action="/listings/<%= listing.id %>/photos/<%= photo.id %>/delete">
+                <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+                <button type="submit" class="btn small secondary">Remove</button>
+              </form>
+            <% } %>
+          </li>
+        <% }) %>
+      </ul>
+    <% } %>
+
+    <% if (canManage && !uploadsEnabled) { %>
+      <p class="muted">Photo uploads are turned off on this server.</p>
+    <% } else if (canManage && listing.photos.length >= maxPhotos) { %>
+      <p class="muted">This listing has the most photos it can have (<%= maxPhotos %>). Remove one to add another.</p>
+    <% } else if (canManage) { %>
+      <noscript><p class="alert">Uploading a photo needs JavaScript.</p></noscript>
+      <form data-upload data-busy-label="Uploading…" method="post" action="/listings/<%= listing.id %>/photos" enctype="multipart/form-data" hidden>
+        <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+        <label for="photo">Add a photo (JPEG, PNG, or WebP, up to 5 MB)</label>
+        <input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+        <button type="submit" class="btn secondary">Upload photo</button>
+        <p data-upload-status class="field-error" role="alert"></p>
+      </form>
+      <p class="muted">Photos can be changed until you submit the listing for review.</p>
+      <script src="/js/upload-form.js" defer></script>
+    <% } %>
+  </section>
+<% } %>
