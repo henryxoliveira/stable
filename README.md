@@ -4,8 +4,11 @@
 
 A horse's home is its stable. The name is a nod to the SCU Broncos.
 
-- **Public URL:** TODO (Cloud Run URL after first deploy)
-- **Status:** authentication, roommate groups, the cost calculator, admin landlord approval, and landlord properties/units/floor plans are built. Other features are being built in PRs (see [Roadmap](#roadmap)).
+- **Public URL:** https://stable-746021394777.us-west1.run.app (Google Cloud Run, us-west1)
+- **Status:** accounts and admin approval, landlord properties and listings with admin review, roommate groups,
+  group applications and offers, notifications, the cost calculator, and the AI lease summary are built and
+  deployed. Photos, the map and filters, and demo and saved listings (A4–A6) were in review at the time of
+  writing (see [Roadmap](#roadmap)).
 
 > Stable is a student class prototype. It is **not** affiliated with or endorsed by SCU Housing, does not
 > connect to any SCU system, and uses team-seeded listing data (nothing is scraped from Zillow,
@@ -469,6 +472,17 @@ Code: `src/services/leaseAi.service.js` (the request and its checks), `src/valid
 
 ## How the system starts
 
+There are three kinds of accounts, and each one starts differently:
+
+- **Admin:** the very first admin is created by a script, `npm run seed:admin`, which reads the email and
+  password from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` environment variables. We ran it **once against
+  production** (as a one-off Cloud Run Job, see [Deployment](#deployment)). After that, an admin can promote
+  other accounts to admin from inside the app. Nobody can sign up as an admin.
+- **Landlord:** anyone can register as a landlord, but the account starts as **pending**. A pending landlord
+  can log in and set up properties and draft listings, but can't publish anything until an admin approves
+  the account.
+- **Student:** students register with an **`@scu.edu`** email address and are active right away.
+
 Public registration can only create **Student** (ACTIVE) or **Landlord** (PENDING) accounts. So how does
 the first admin exist?
 
@@ -504,7 +518,7 @@ flowchart LR
       CR["Cloud Run service<br/>Node 22 + Express<br/>(stateless container)"]
       J["Cloud Run Job<br/>prisma migrate deploy"]
       GCS[("Cloud Storage bucket<br/>floor plans & photos")]
-      SM["Secret Manager<br/>DATABASE_URL, SESSION_SECRET"]
+      SM["Secret Manager<br/>DATABASE_URL, SESSION_SECRET,<br/>ANTHROPIC_API_KEY"]
     end
     N[("Neon Postgres<br/>users, listings, applications,<br/>events, sessions")]
     OSM["OpenStreetMap<br/>tile servers"]
@@ -807,7 +821,23 @@ All variables are read and validated in `src/config/env.js`. The app refuses to 
 
 ## Deployment
 
-**TODO for the team:** replace `YOUR_PROJECT`, `REGION` (e.g. `us-west1`), and the bucket and repo names.
+### Our live deployment
+
+- **Public URL:** https://stable-746021394777.us-west1.run.app
+- **Where it runs:** a Google Cloud Run service named `stable` in the **us-west1** region. The first production
+  deploy was on Nov 29, 2026; each later deploy made a new revision (`stable-00004`, `00005`, and so on).
+- **Database:** Neon Postgres (the main branch for production; a separate branch for tests).
+- **Secrets:** kept in Google **Secret Manager** and handed to the app as environment variables when it starts:
+  `DATABASE_URL`, `SESSION_SECRET`, and `ANTHROPIC_API_KEY` (plus `ADMIN_PASSWORD` for the one-time admin
+  script). Only the names appear in this README and in the repo, never the values.
+- **Migrations:** before each deploy, a Cloud Run Job runs `prisma migrate deploy`. It only applies new
+  migrations, in order; it never resets the database or drops tables, so data survives every deploy.
+- **Uploads:** a private Google Cloud Storage bucket. Files are never public; the app serves them, so the same
+  login and permission checks apply.
+- **Redeploys:** use `--update-secrets`, not `--set-secrets`. `--set-secrets` replaces the whole list of
+  secrets, so a redeploy that names only one secret would silently remove the others from the service.
+
+In the commands below, `YOUR_PROJECT` is the Google Cloud project id and `YOUR_BUCKET` is the uploads bucket.
 
 ### One-time setup
 
@@ -825,7 +855,7 @@ printf '%s' 'a-long-admin-password' | gcloud secrets create ADMIN_PASSWORD --dat
 gcloud secrets create ANTHROPIC_API_KEY --data-file=-
 
 # 2. Uploads bucket (private; the app serves files through signed URLs or a proxy route)
-gcloud storage buckets create gs://YOUR_BUCKET --location=REGION --uniform-bucket-level-access
+gcloud storage buckets create gs://YOUR_BUCKET --location=us-west1 --uniform-bucket-level-access
 
 # 3. A service account for the app, with least privilege
 gcloud iam service-accounts create stable-run
@@ -836,7 +866,7 @@ for s in DATABASE_URL SESSION_SECRET ADMIN_PASSWORD ANTHROPIC_API_KEY; do
 done
 
 # 4. Artifact Registry repo for images
-gcloud artifacts repositories create stable --repository-format=docker --location=REGION
+gcloud artifacts repositories create stable --repository-format=docker --location=us-west1
 ```
 
 **Neon:** use the main branch's connection string for production, and keep a separate branch for tests.
@@ -845,24 +875,25 @@ Neon applies TLS automatically.
 ### Every deploy
 
 ```bash
-IMAGE=REGION-docker.pkg.dev/YOUR_PROJECT/stable/app:$(git rev-parse --short HEAD)
+IMAGE=us-west1-docker.pkg.dev/YOUR_PROJECT/stable/app:$(git rev-parse --short HEAD)
 gcloud builds submit --tag $IMAGE
 
 # 1. Migrate FIRST (only applies new migrations; never resets data)
-gcloud run jobs deploy stable-migrate --image $IMAGE --region REGION \
+gcloud run jobs deploy stable-migrate --image $IMAGE --region us-west1 \
   --service-account $SA --set-secrets DATABASE_URL=DATABASE_URL:latest \
   --command npx --args prisma,migrate,deploy
-gcloud run jobs execute stable-migrate --region REGION --wait
+gcloud run jobs execute stable-migrate --region us-west1 --wait
 
-# 2. Deploy the service
-gcloud run deploy stable --image $IMAGE --region REGION --service-account $SA \
+# 2. Deploy the service (--update-secrets adds or changes only the secrets named; see the note above)
+gcloud run deploy stable --image $IMAGE --region us-west1 --service-account $SA \
   --allow-unauthenticated \
-  --set-env-vars NODE_ENV=production,GCS_BUCKET=YOUR_BUCKET,ALLOWED_STUDENT_EMAIL_DOMAIN=scu.edu \
-  --set-secrets DATABASE_URL=DATABASE_URL:latest,SESSION_SECRET=SESSION_SECRET:latest,ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest
+  --update-env-vars NODE_ENV=production,GCS_BUCKET=YOUR_BUCKET,ALLOWED_STUDENT_EMAIL_DOMAIN=scu.edu \
+  --update-secrets DATABASE_URL=DATABASE_URL:latest,SESSION_SECRET=SESSION_SECRET:latest,ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest
 ```
 
-Without the `ANTHROPIC_API_KEY` secret (leave it out of `--set-secrets`), the live site shows "AI summaries are
-turned off" on the lease page, and everything else works.
+Without the `ANTHROPIC_API_KEY` secret, the live site shows "AI summaries are turned off" on the lease page,
+and everything else works. To turn AI off on a running service, remove that one secret with
+`--remove-secrets ANTHROPIC_API_KEY`.
 
 (`--allow-unauthenticated` only makes the URL reachable. The app itself requires login for everything except
 `/login`, `/register`, static files, and `/health`.)
@@ -870,7 +901,7 @@ turned off" on the lease page, and everything else works.
 After deploying, verify the public health endpoint on the service URL:
 
 ```bash
-SERVICE_URL=$(gcloud run services describe stable --region REGION --format='value(status.url)')
+SERVICE_URL=$(gcloud run services describe stable --region us-west1 --format='value(status.url)')
 curl --fail-with-body "$SERVICE_URL/health"
 # Expected: {"status":"ok"} with HTTP 200, without login or a session cookie.
 ```
@@ -880,17 +911,18 @@ Use `/health` for external health checks; `/healthz` conflicts with Cloud Run's 
 ### First deploy only: create the admin
 
 ```bash
-gcloud run jobs deploy stable-seed-admin --image $IMAGE --region REGION --service-account $SA \
+gcloud run jobs deploy stable-seed-admin --image $IMAGE --region us-west1 --service-account $SA \
   --set-env-vars ADMIN_EMAIL=housing-admin@scu.edu \
   --set-secrets DATABASE_URL=DATABASE_URL:latest,ADMIN_PASSWORD=ADMIN_PASSWORD:latest \
   --command node --args scripts/seed-admin.js
-gcloud run jobs execute stable-seed-admin --region REGION --wait   # re-running is harmless
+gcloud run jobs execute stable-seed-admin --region us-west1 --wait   # re-running is harmless
 ```
 
 ### Persistence check (do after each feature deploy)
 
 Log in with an existing account, confirm that your listings, applications, and uploaded files are still
-there, and record the result in [Test scenarios](#test-scenarios-and-results).
+there, and record the result in [Test scenarios](#test-scenarios-and-results). Our checks on the live site
+are rows 215–217 there.
 
 ## GitHub workflow
 
@@ -941,11 +973,11 @@ browser with its own cookies.
 | 16  | Invalid route param                                                                                           | active landlord  | 400 `VALIDATION_ERROR`                                                                                                              | ✅ pass (automated)         |
 | 17  | Ownership helper: owner, admin, other landlord                                                                | unit test        | allow, allow, 404                                                                                                                   | ✅ pass (automated)         |
 | 18  | `seed:admin` twice, then with an existing non-admin email                                                     | script           | created → exists (hash unchanged) → conflict (not promoted)                                                                         | ✅ pass (automated)         |
-| 19  | Student A applies, Landlord reviews, Student C (not in the group) reads the application                       | A, L, C          | C gets 404                                                                                                                          | TODO                        |
-| 20  | Two groups accept offers for the same unit at the same time                                                   | groups 1 and 2   | exactly one is accepted                                                                                                             | TODO                        |
-| 21  | Offer past its deadline                                                                                       | group, landlord  | `expired`, unit available                                                                                                           | TODO                        |
+| 19  | Student A applies, Landlord reviews, Student C (not in the group) reads the application                       | A, L, C          | C gets 404                                                                                                                          | ✅ pass (see row 118)       |
+| 20  | Two groups accept offers for the same unit at the same time                                                   | groups 1 and 2   | exactly one is accepted                                                                                                             | ✅ pass (see row 138)       |
+| 21  | Offer past its deadline                                                                                       | group, landlord  | `expired`, unit available                                                                                                           | ✅ pass (see row 123)       |
 | 22  | Cost split: $4,000 rent + $200 utilities, 3 people                                                            | unit test        | $1,400.00 each; shares are equal                                                                                                    | ✅ pass (automated)         |
-| 23  | Data still present after a redeploy (account, listing, uploaded floor plan)                                   | any              | all present                                                                                                                         | TODO (manual, on Cloud Run) |
+| 23  | Data still present after a redeploy (account, listing, uploaded floor plan)                                   | any              | all present (account and estimate: row 215; uploaded floor plan: to be checked after the A4 deploy)                                 | ⏳ partly (manual, row 215) |
 | 24  | Create group (form) → invite 2 → both accept                                                                  | A, B, C          | not ready while pending; ready after; 5 audit events                                                                                | ✅ pass (automated)         |
 | 25  | Invite an email before that person registers; they register and accept                                        | A, D             | invite appears right after registering; D becomes a member                                                                          | ✅ pass (automated)         |
 | 26  | Invite a registered vs. an unregistered email                                                                 | A                | identical status and response shape                                                                                                 | ✅ pass (automated)         |
@@ -1137,26 +1169,66 @@ browser with its own cookies.
 | 212 | An ordinary unexpected error (a bug, not Prisma) in production                                                | unit test        | log has name, code, message, and route pattern; no ids                                                                              | ✅ pass (automated)         |
 | 213 | The same error outside production                                                                             | unit test        | full error object logged (stack and details)                                                                                        | ✅ pass (automated)         |
 | 214 | A suspended user's form and fetch POSTs with their old session and CSRF token                                 | student          | clean 403 `CSRF_INVALID` (was a 500); old session row deleted; nothing created                                                      | ✅ pass (automated)         |
+| 215 | Live site: a cost estimate created Nov 24, after revisions `stable-00004` → `00005` → `00006` → `00007`       | student (live)   | still there after every deploy                                                                                                      | ✅ pass (manual, Nov 30)    |
+| 216 | Live site: a logged-in session across the same four revisions                                                 | student (live)   | still logged in after every deploy; no new login needed (sessions are in Postgres)                                                  | ✅ pass (manual, Nov 30)    |
+| 217 | Production migrations before a deploy                                                                         | operator         | applied with `prisma migrate deploy` (new migrations only; nothing reset or dropped)                                                | ✅ pass (manual)            |
 
 Latest run (local, 2026-11-30): **507 tests, 20 files, all passing.**
 
 ## Security review
 
-TODO: run an AI-assisted security review (e.g. Claude Code `/security-review`) once the main workflows
-exist. Fix the findings, redeploy, and record them here.
+### How we ran it
 
-| #   | Finding | Severity | Fix (PR / commit) | Verified after redeploy |
-| --- | ------- | -------- | ----------------- | ----------------------- |
-|     | TODO    |          |                   |                         |
+On Nov 30, 2026 we asked **Claude Code** (Anthropic's coding agent) to do a security review of the whole app,
+not just one change. It checked logins and sessions, who can see and change what on every route (including
+guessing other people's ids), CSRF, input checks, output escaping (XSS), raw SQL, file uploads, the AI
+feature's handling of tricky documents (prompt injection), rate limits, secrets, security headers, and the
+dependency list (`npm audit`). The agent is blocked from reading `.env` and `.env.example`, so we checked those
+by hand. It found **no high-severity problems**. We then fixed the findings in one branch, with tests for each
+fix, and recorded the rest as accepted risks below.
 
-Security measures already in place: argon2id hashing; server-side sessions (session id regenerated on login,
-destroyed on logout); HttpOnly + SameSite=Lax cookies, Secure in production; CSRF tokens on all unsafe methods;
-rate limiting on login and register; helmet headers (CSP, HSTS); zod validation; Prisma parameterized queries;
-login required by default; 404 for records the user may not see; no stack traces in production; secrets
-only in env vars or Secret Manager; a `.claude/settings.json` deny list so the AI agent can't read `.env` or key files.
+### Findings
+
+| #   | Finding (in plain English)                                                                                                         | Severity | What we did                                                                                                                                                                               | Status         |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| 1   | Anyone can make many fake `@scu.edu` student accounts (emails aren't verified), each with its own AI limit, and run up the AI bill | Medium   | Added two more AI limits: 10 summaries per IP address per hour and 50 per day for the whole site, on top of 5 per student per hour. Email verification is not built (see accepted risks). | Fixed (partly) |
+| 2   | Login was only limited per IP address, so password guesses spread over many machines weren't slowed down                           | Medium   | Added a second limit: 5 failed logins per email per 15 minutes. Unknown emails are limited the same way, so it doesn't reveal who has an account.                                         | Fixed          |
+| 3   | A session that keeps being used never expires, so a stolen cookie could work forever                                               | Low      | Sessions now end 30 days after login, even if they are in use                                                                                                                             | Fixed          |
+| 4   | Production logs held whole error objects, which can include values from database queries (such as emails)                          | Low      | Production logs now keep only the error's name, code, message, and route; database (Prisma) errors leave out the message too                                                              | Fixed          |
+| 5   | The CI workflow's GitHub token had the default permissions                                                                         | Low      | CI now gets a read-only token (`permissions: contents: read`)                                                                                                                             | Fixed          |
+| 6   | `npm audit`: a moderate advisory in `minimatch`, used by ESLint (developer tool only)                                              | Low      | `npm audit fix` (no breaking upgrades)                                                                                                                                                    | Fixed          |
+| 7   | `npm audit`: two high advisories (`deepmerge-ts`, `effect`) inside the Prisma command-line tool                                    | Low      | Accepted: that code only runs at build and migration time, never on a web request, and the fix needs Prisma 7 (a breaking upgrade)                                                        | Accepted       |
+| 8   | Found while fixing #3: a suspended user's old session made a form POST crash with a 500 instead of a clean refusal                 | Low      | The old session is now replaced with an empty one, so the request gets a clean 403                                                                                                        | Fixed          |
+
+The fixes are in commit `c4f0710` on the `final/security-and-readme` branch, with tests (rows 203–214 in
+[Test scenarios](#test-scenarios-and-results)). They go live with the next deploy after that
+branch's pull request is merged.
+
+### What we accepted, and why
+
+- **The Prisma tool advisories (#7).** The only fix is Prisma 7, whose code generator produces TypeScript; this
+  project is plain JavaScript and both of us must be able to explain every line. The affected code never handles
+  a web request. We'll update if a fixed Prisma 6 release appears.
+- **No email verification yet (#1).** Building sign-up emails was out of scope for the class prototype. The new
+  AI limits cap the cost, and the risk is listed under [Known limitations](#known-limitations). Verification is
+  the planned fix.
+- Smaller, already-documented trade-offs: registration says when an email is already taken (409), invites take
+  slightly longer when the person has an account (below), and the AI can still misread a lease number, which is
+  why students confirm every number before saving.
+
+### Security measures already in place
+
+Accounts and sessions: argon2id password hashing; server-side sessions in Postgres (session id regenerated on
+login, deleted on logout, ended 30 days after login, and dropped as soon as an account is suspended or rejected);
+HttpOnly + SameSite=Lax cookies, Secure in production. Requests: CSRF tokens on all unsafe methods; zod
+validation; Prisma parameterized queries (raw SQL only as tagged templates); login required by default; 404 for
+records the user may not see; helmet headers (CSP, HSTS); no stack traces in production. Rate limits: login and
+register per IP, plus 5 failed logins per email. Secrets: only in env vars or Secret Manager; a
+`.claude/settings.json` deny list so the AI agent can't read `.env` or key files; a read-only CI token.
 For the AI lease summary: uploads stay in memory (5 MB, real-PDF check), the lease is sent to the AI as data with
 an instruction to ignore instructions inside it, every AI answer is re-checked with zod before saving, AI output
-is always shown escaped, and summaries are limited to 5 per student per hour.
+is always shown escaped, and summaries are limited to 5 per student and 10 per IP address per hour, and 50 per
+day for the whole site.
 
 Inviting someone gives the same response whether or not they have an account, but it takes slightly longer when
 they do (one extra database insert for their notification). Someone timing many invites could guess who is
@@ -1182,10 +1254,14 @@ and will revisit if a patched 6.x is released.
 ## Known limitations
 
 - Prototype only: no connection to SCU's real housing systems, and listings are team-seeded demo data.
-- Rate-limit counters are in memory per Cloud Run instance, so the effective limit scales with the number of instances.
+- Rate-limit counters (login, register, and the AI lease limits) are kept in memory in each Cloud Run instance.
+  They reset on every deploy, and with several instances running, the real limits are that many times higher.
+  A shared store (Postgres or Redis) would fix this.
 - Registration reveals whether an email is already registered (409). That's acceptable for a prototype; a production
   system would send a verification email instead.
-- No email verification or password reset yet. Ownership of the `@scu.edu` address is not verified.
+- **No email verification or password reset yet.** Ownership of the `@scu.edu` address is not checked, so someone
+  could register fake student accounts with made-up addresses. The planned fix is a verification email with a
+  one-time link before a student account can use groups or the AI. Until then, the AI limits cap the cost.
 - **Invitations are matched by email, and email ownership isn't verified yet.** An invitation shows up for
   whatever account registered with that address. Someone who registers an `@scu.edu` address they don't own
   could see (and accept) invitations sent to it. Invite links with a one-time token (planned) or email
@@ -1204,7 +1280,9 @@ and will revisit if a patched 6.x is released.
   another review. An admin can archive a listing that no longer matches.
 - A listing can't be withdrawn from review, un-archived, or un-rejected. A draft made by mistake stays a draft.
   After a rejection or an archive, the landlord creates a new listing for the unit.
-- The student listing page has no search, filters, map, or photos yet (A4 and A5), and a listing is plain text.
+- Photos and floor plan images (A4), the map and search filters (A5), and demo and saved listings (A6) were in
+  review as pull requests #20–#25 at the time of writing, so this README doesn't describe them yet. Until they
+  merge, the student listing page has no search, filters, map, or photos, and a listing is plain text.
 - Every admin is notified when a listing is submitted, which would be noisy with many admins.
 - Offers expire when someone next looks at the application (or tries to act on it), not on a timer. Nobody
   sees the old status, but the expiry is recorded at that moment, not exactly at the deadline.
@@ -1238,20 +1316,27 @@ and will revisit if a patched 6.x is released.
   stored login time were ended once, so everyone logged in again.
 - Password-protected or damaged PDFs can't be read; the student gets a friendly message and can enter costs by hand.
 - Uploading a lease needs JavaScript (to send the CSRF token as a header).
-- TODO: add more as features land.
 
 ## Team contributions
 
 ### Henrique Oliveira
 
-TODO: features built, PRs authored, PRs reviewed.
+_(Henrique to edit.)_ Project skeleton and authentication (PR #1); admin approval of landlords and promotion to
+admin (A1); properties, units, and floor plans (A2); the listing workflow and the admin review queue (A3);
+photos and floor plan images (A4); search filters and the map (A5); demo listings and saved listings (A6); the
+first production deploy (Nov 29). Reviewed Riley's pull requests, including finding a deadlock and a lost update
+in accepting an offer on PR #15.
 
 ### Riley Conrad
 
-- B1: roommate groups (schema and migration, service with row locking, routes, pages, tests, README).
-- B2: cost calculator (pure math service in cents, strict dollar parser, saved estimates with an optional group
-  link, database CHECK constraints, pages, tests, README).
-- TODO: PRs authored, PRs reviewed.
+- Roommate groups (B1) and the cost calculator (B2), including comparing estimates.
+- The application rules, applications, landlord review and offers (B3/B4), and accepting an offer with row
+  locking so two groups can never get the same unit (B5).
+- In-app notifications (B6 part 1).
+- The AI lease summary.
+- The AI-assisted security review and its fixes.
+- The production deploy setup: secrets in Secret Manager, migrations, and creating the first admin.
+- Reviews on Henrique's pull requests.
 
 ## AI usage
 
@@ -1274,7 +1359,44 @@ TODO: features built, PRs authored, PRs reviewed.
   The tests use a fake AI client, so they never call the real API.
 - **Inside the app:** the lease summary itself calls **Claude Haiku 5.5** (`claude-haiku-5-5`) through the official
   `@anthropic-ai/sdk`. It's the only place the running app uses AI, and the app works without it.
-- TODO: record later AI usage per feature (what was generated, what was changed by hand, and the AI security review).
+- **Security review:** Claude Code reviewed the whole app on Nov 30 and wrote the fixes we chose, with tests (see
+  [Security review](#security-review)).
+
+### How we used AI
+
+We used **Claude** (chat) and **Claude Code** (the coding agent) throughout:
+
+- **Planning:** for each feature we wrote the requirements, asked for a plan first, and approved it only after
+  changing it (examples above).
+- **Code:** Claude Code wrote most of the first drafts of the code, tests, and README text, in small
+  pull-request-sized steps.
+- **Reviews:** we used it to help read each other's pull requests and to merge branches.
+- **Security review:** the whole-app review above.
+
+### How we checked the AI's output
+
+- **Tests:** every feature ships with automated tests, including tests that an unauthorized user gets 403 or 404,
+  race tests run many times, and tests written to fail on the old code before a fix. CI runs them on every pull
+  request.
+- **Line-by-line reviews:** every pull request got a line-level review comment from the other person and a commit
+  that addresses it. Several of those comments found real bugs (below).
+- **Live testing:** we clicked through the deployed site and checked that data and logins survive redeploys.
+
+### What we brought that the AI didn't
+
+- The per-room rent split idea for the cost calculator.
+- Design decisions: pending landlords can't receive applications; only one open offer per unit; a "send
+  documents" step in the application flow; and CLOSED as a final state that only the system can set.
+- Catching, before opening #14, that an expired offer nobody had opened still blocked the landlord from offering
+  the unit to another group (fixed with a test).
+- Catching a real API key pasted into `.env.example` before it was committed.
+- The prompt-injection test lease (a lease with hidden instructions) used to test the AI summary.
+- Reviews and testing that found real bugs:
+  - Henrique's review of #15 found a deadlock and a lost update when two groups accept offers at the same time.
+  - Riley's reviews caught promoting a student who was in a roommate group, a duplicate money parser, and the
+    missing "Leased" badge on a listing whose unit was leased.
+  - Testing after a merge found a second deadlock (a notification write vs. the account lock), fixed by locking
+    accounts with `FOR NO KEY UPDATE`.
 
 ## Roadmap
 
