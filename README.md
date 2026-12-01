@@ -5,10 +5,24 @@
 A horse's home is its stable. The name is a nod to the SCU Broncos.
 
 - **Public URL:** https://stable-746021394777.us-west1.run.app (Google Cloud Run, us-west1)
-- **Status:** accounts and admin approval, landlord properties and listings with admin review, roommate groups,
-  group applications and offers, notifications, the cost calculator, and the AI lease summary are built and
-  deployed. Photos, the map and filters, and demo and saved listings (A4–A6) were in review at the time of
-  writing (see [Roadmap](#roadmap)).
+- **Status:** accounts and admin approval, landlord properties and listings with admin review, photos and floor
+  plan images, search filters and the map, demo and saved listings, roommate groups, group applications and
+  offers, notifications, the cost calculator, and the AI lease summary are built. Not built: student subleases and
+  the on-campus room selection stretch goal (see [Roadmap](#roadmap)).
+
+### For graders
+
+| Spec requirement                             | Where to find it                                                                                                               |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Problem, features, roles, workflows          | [Problem](#problem) · [Features](#features) · [Roles and permissions](#roles-and-permissions) · [Workflows](#workflows)        |
+| Architecture and back-end logic              | [Architecture](#architecture) · [Back-end logic walkthrough](#back-end-logic-walkthrough) · [Data model](#data-model)          |
+| Setup, deployment, configuration, public URL | [Local setup](#local-setup) · [Deployment](#deployment) · [Configuration](#configuration) · [Public URL](#our-live-deployment) |
+| How the system starts (first admin)          | [How the system starts](#how-the-system-starts)                                                                                |
+| Test scenarios and results                   | [Test scenarios and results](#test-scenarios-and-results)                                                                      |
+| AI-assisted security review                  | [Security review](#security-review)                                                                                            |
+| Known limitations                            | [Known limitations](#known-limitations)                                                                                        |
+| Team contributions                           | [Team contributions](#team-contributions)                                                                                      |
+| AI usage                                     | [AI usage](#ai-usage)                                                                                                          |
 
 > Stable is a student class prototype. It is **not** affiliated with or endorsed by SCU Housing, does not
 > connect to any SCU system, and uses team-seeded listing data (nothing is scraped from Zillow,
@@ -71,10 +85,10 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 | Landlord: properties, units, floor plans; listings drafted and submitted for review   | ✅     |
 | Admin review queue for listings: approve, return with a comment, or reject            | ✅     |
 | Students browse approved listings (unapproved ones are filtered out in the query)     | ✅     |
-| Floor plan and photo uploads to Google Cloud Storage                                  | ⬜     |
-| Interactive map (Leaflet + OpenStreetMap), with price, units, and floor plans per pin | ⬜     |
-| Search filters: price per person, distance to campus (haversine), bedrooms            | ⬜     |
-| Saved listings                                                                        | ⬜     |
+| Listing photos and floor plan images in a private Cloud Storage bucket                | ✅     |
+| Interactive map of listings (Leaflet + OpenStreetMap)                                 | ✅     |
+| Search filters: price per person, how many people it fits, and distance from SCU      | ✅     |
+| Saved listings (per student); demo listings via `npm run seed:demo`                   | ✅     |
 | Roommate groups per term (invite by email, accept, decline, transfer, leave, history) | ✅     |
 | Group application lifecycle, document requests, offers with deadlines                 | ✅     |
 | Offer acceptance with row locking; competing applications auto-closed                 | ✅     |
@@ -131,9 +145,10 @@ this too, so they're ready when an admin approves them; they just can't publish 
 - A **unit** is one rentable place in a property: a label (unique within the property), bedrooms (0 for a
   studio), **beds** (how many people it fits, 1 to 16, the same as the largest roommate group), bathrooms
   in half steps, optional square feet, and monthly **rent, utilities, and parking** for the whole unit.
-  Every unit starts `AVAILABLE`. Only accepting an offer (B5) will mark it `LEASED`.
-- A **floor plan** belongs to a unit: a name (unique within the unit), optional square feet, and notes. The
-  image upload comes with Cloud Storage uploads (A4).
+  Every unit starts `AVAILABLE`. Only accepting an offer (B5) marks it `LEASED`.
+- A **floor plan** belongs to a unit: a name (unique within the unit), optional square feet, and notes, plus an
+  optional image (A4). Images live in a private Cloud Storage bucket and are served through the app, so the same
+  access checks apply.
 - **Money** is typed in dollars (`2400`, `2400.50`, or `$2,400.50`) and stored as integer cents (`240050`),
   parsed from the text in `src/utils/money.js` (shared with the cost calculator) so no floating-point rounding is involved. Amounts over
   $100,000, negative amounts, and more than two digits of cents are refused.
@@ -281,7 +296,7 @@ Rules (all enforced on the server):
 | The owner can't leave while other members remain (transfer first)            | 409 `TRANSFER_OWNERSHIP_FIRST`  |
 | Transfer target must be another accepted member                              | 400                             |
 
-- **Ready** = at least one accepted member and **no pending invitations**. Only ready groups will be able to apply (B3).
+- **Ready** = at least one accepted member and **no pending invitations**. Only ready groups can apply (B3).
 - **Locking.** Every change runs in one Prisma transaction. When a transaction needs both locks, it takes the
   student's `users` row first (`SELECT … FOR UPDATE`, a tagged `$queryRaw`), then the `roommate_groups` row.
   Two simultaneous accepts by the same student queue on the user lock, so the second sees the first membership
@@ -552,8 +567,7 @@ flowchart LR
 ## Back-end logic walkthrough
 
 How a request moves through the code, using the flow from **"group submits application"** to **"offer
-accepted"**. Steps marked (TODO) describe the design for services that are not built yet. The
-middleware steps are already in place.
+accepted"**. Every step below is built and covered by tests.
 
 **Every request** passes through `src/app.js` in this order:
 
@@ -592,16 +606,16 @@ to `/units/:unitId/apply`). Students get there from the "Apply as a group" butto
 **2. The landlord and the group move it along**, each with `POST /api/applications/:id/<move>` (or the buttons on
 the pages, which come from `allowedMoves()`):
 
-| Move                | Who      | Notes                                                                      |
-| ------------------- | -------- | -------------------------------------------------------------------------- |
-| `request-documents` | landlord | Comment required (which documents)                                         |
-| `send-documents`    | group    | Comment required (e.g. "Sent pay stubs by email"); file upload comes later |
-| `start-review`      | landlord |                                                                            |
-| `offer`             | landlord | Deadline in the future, at most 14 days away; one open offer per unit      |
-| `rescind`           | landlord | Back to "Under review"                                                     |
-| `reject`            | landlord | Optional reason                                                            |
-| `withdraw`          | group    | Optional comment                                                           |
-| `decline`           | group    | Declines an offer; optional comment                                        |
+| Move                | Who      | Notes                                                                 |
+| ------------------- | -------- | --------------------------------------------------------------------- |
+| `request-documents` | landlord | Comment required (which documents)                                    |
+| `send-documents`    | group    | Comment required (e.g. "Sent pay stubs by email"); no file upload     |
+| `start-review`      | landlord |                                                                       |
+| `offer`             | landlord | Deadline in the future, at most 14 days away; one open offer per unit |
+| `rescind`           | landlord | Back to "Under review"                                                |
+| `reject`            | landlord | Optional reason                                                       |
+| `withdraw`          | group    | Optional comment                                                      |
+| `decline`           | group    | Declines an offer; optional comment                                   |
 
 For each move the service: expires the offer first if its deadline has passed; locks the application row (for
 `offer`, the unit row first, then the application); checks who the user is (a group member, or the owner of the
@@ -659,11 +673,11 @@ button). Only students reach this route; landlords and admins get 403.
 | `group_invitations` | `id`, `group_id`, `email` (lowercased), `status` (PENDING/ACCEPTED/DECLINED/CANCELLED), `invited_by_id`, `created_at`, `responded_at`                                                              | Tied to an email, not a user. Unique `(group_id, email)`; index `(email, status)`    |
 | `group_events`      | `id`, `group_id`, `actor_id` → users, `type` (CREATED, INVITED, INVITE_CANCELLED, INVITE_ACCEPTED, INVITE_DECLINED, OWNERSHIP_TRANSFERRED, MEMBER_LEFT, DISBANDED), `detail` (jsonb), `created_at` | Append-only audit log                                                                |
 
-| Table         | Columns                                                                                                                                                                                                  | Notes                                                              |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `properties`  | `id`, `owner_id` → users, `name`, `address`, `city`, `state` (default CA), `postal_code`, `latitude`, `longitude` (both or neither), `description`, `created_at`, `updated_at`                           | Index on `owner_id`                                                |
-| `units`       | `id`, `property_id` → properties, `label`, `bedrooms`, `beds` (1–16), `bathrooms` (half steps), `square_feet`, `rent_cents`, `utilities_cents`, `parking_cents`, `status` (AVAILABLE/LEASED), timestamps | Unique `(property_id, label)`; CHECKs on ranges and cents ≥ 0      |
-| `floor_plans` | `id`, `unit_id` → units, `name`, `square_feet`, `notes`, timestamps                                                                                                                                      | Unique `(unit_id, name)`. The image file arrives with uploads (A4) |
+| Table         | Columns                                                                                                                                                                                                  | Notes                                                                    |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `properties`  | `id`, `owner_id` → users, `name`, `address`, `city`, `state` (default CA), `postal_code`, `latitude`, `longitude` (both or neither), `description`, `created_at`, `updated_at`                           | Index on `owner_id`                                                      |
+| `units`       | `id`, `property_id` → properties, `label`, `bedrooms`, `beds` (1–16), `bathrooms` (half steps), `square_feet`, `rent_cents`, `utilities_cents`, `parking_cents`, `status` (AVAILABLE/LEASED), timestamps | Unique `(property_id, label)`; CHECKs on ranges and cents ≥ 0            |
+| `floor_plans` | `id`, `unit_id` → units, `name`, `square_feet`, `notes`, timestamps                                                                                                                                      | Unique `(unit_id, name)`. The image file is stored in Cloud Storage (A4) |
 
 ```mermaid
 erDiagram
@@ -691,7 +705,8 @@ How `cost_estimates` protects its data:
 - The database itself refuses bad numbers, even if the app had a bug: people must be 1 to 16, money can't be
   negative, the lease must be 1 to 24 months, and quarters must be 1 to 4. (These are CHECK constraints in the
   migration.)
-- The money column names match the planned `units` table, so a listing's costs can fill in an estimate later.
+- The money column names match the `units` table (rent, utilities, parking), so a later step could fill in an
+  estimate from a listing's costs.
 
 ```mermaid
 erDiagram
@@ -763,15 +778,10 @@ erDiagram
 If a user is deleted, their lease summaries are deleted too. Money inside `terms` is whole cents, and dates are
 `YYYY-MM-DD`; anything the lease didn't state is null.
 
-**Planned** (each one will arrive in a migration in the PR that needs it):
+**Photos, floor plan images, and saved listings** (A4 and A6) each come with their own migration. The image files
+themselves are in Cloud Storage; the database keeps a record of each one. Saved listings are per student.
 
-```mermaid
-erDiagram
-    listings ||--o{ photos : has
-    users ||--o{ saved_listings : saves
-    listings ||--o{ saved_listings : "saved as"
-    applications ||--o{ application_documents : has
-```
+**Not built:** uploading documents for an application ("send documents" records a comment only).
 
 Planned for student subleases (B6 part 2): a `kind` (off-campus, on-campus, or sublease) and an owner on
 `listings`, because a sublease is a listing a student owns. Money is stored in integer cents.
@@ -812,7 +822,7 @@ All variables are read and validated in `src/config/env.js`. The app refuses to 
 | `DATABASE_URL`                   | yes                     | Neon Postgres connection string (with `sslmode=require`)                            | `postgresql://USER:PASSWORD@HOST/stable?sslmode=require`           |
 | `DATABASE_URL_TEST`              | tests only              | **Separate** database for the test suite (it gets truncated)                        | `postgresql://USER:PASSWORD@TEST-HOST/stable_test?sslmode=require` |
 | `SESSION_SECRET`                 | yes (≥32 chars in prod) | Signs session cookies                                                               | `replace-with-at-least-32-random-characters`                       |
-| `GCS_BUCKET`                     | when uploads ship       | Bucket for floor plans and photos                                                   | `your-stable-uploads-bucket`                                       |
+| `GCS_BUCKET`                     | for uploads             | Private bucket for listing photos and floor plan images                             | `your-stable-uploads-bucket`                                       |
 | `GOOGLE_APPLICATION_CREDENTIALS` | local only              | Path to a service-account key **outside the repo**. Unset on Cloud Run.             | `/absolute/path/outside/repo/key.json`                             |
 | `ADMIN_EMAIL`                    | seed only               | Email for the first admin                                                           | `housing-admin@scu.edu`                                            |
 | `ADMIN_PASSWORD`                 | seed only               | Password for the first admin (≥12 chars)                                            | `replace-with-a-long-unique-password`                              |
@@ -824,8 +834,13 @@ All variables are read and validated in `src/config/env.js`. The app refuses to 
 ### Our live deployment
 
 - **Public URL:** https://stable-746021394777.us-west1.run.app
-- **Where it runs:** a Google Cloud Run service named `stable` in the **us-west1** region. The first production
-  deploy was on Nov 29, 2026; each later deploy made a new revision (`stable-00004`, `00005`, and so on).
+- **Where it runs:** a Google Cloud Run service named `stable` in the **us-west1** region. Each deploy makes a
+  new revision:
+  - **Nov 24, 2026:** first deploy, by Riley (`stable-00004`).
+  - **Nov 29:** Henrique deployed `main` with A1, A2, and the application, accept, and notification features
+    (`stable-00005`). A3 was not in this deploy.
+  - **Nov 30:** Riley attached the Anthropic key (`stable-00006`), then deployed A3 listings and the AI lease
+    summary (`stable-00007`).
 - **Database:** Neon Postgres (the main branch for production; a separate branch for tests).
 - **Secrets:** kept in Google **Secret Manager** and handed to the app as environment variables when it starts:
   `DATABASE_URL`, `SESSION_SECRET`, and `ANTHROPIC_API_KEY` (plus `ADMIN_PASSWORD` for the one-time admin
@@ -950,8 +965,12 @@ are rows 215–217 there.
 
 ## Test scenarios and results
 
-Automated tests: `npm test` (Vitest + Supertest, real Postgres). Each Supertest agent is a separate
-browser with its own cookies.
+The table below lists **217 scenarios**. Almost all are automated tests (`npm test`: Vitest + Supertest against a
+real Postgres database) that GitHub CI runs on every pull request; each Supertest agent is a separate browser with
+its own cookies. They cover full multi-account workflows (students, landlords, and admins acting at the same
+time), permission checks (403 or 404 for the wrong person), invalid input, computed results (rent splits, cents,
+offer deadlines), races repeated many times to prove the locking, and security fixes. Rows 23 and 215–217 were
+checked by hand on the live site: data and logins survive redeploys.
 
 | #   | Scenario                                                                                                      | Accounts used    | Expected                                                                                                                            | Actual                      |
 | --- | ------------------------------------------------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
@@ -1274,15 +1293,12 @@ and will revisit if a patched 6.x is released.
   again when it accepts an offer. In between, if someone leaves or joins, the application stays open and the
   landlord's moves still work; a group that no longer fits finds out when it tries to accept.
 - Leaving or disbanding a group doesn't withdraw its open applications yet.
-- "Send documents" only records a comment for now; uploading the files arrives with Google Cloud Storage (A4).
+- "Send documents" only records a comment; uploading application documents isn't built.
 - **A unit can still be edited after its listing is approved.** The admin approves the listing's text, but rent,
   beds, and the address are read from the unit and its property, and the landlord can change those later without
   another review. An admin can archive a listing that no longer matches.
 - A listing can't be withdrawn from review, un-archived, or un-rejected. A draft made by mistake stays a draft.
   After a rejection or an archive, the landlord creates a new listing for the unit.
-- Photos and floor plan images (A4), the map and search filters (A5), and demo and saved listings (A6) were in
-  review as pull requests #20–#25 at the time of writing, so this README doesn't describe them yet. Until they
-  merge, the student listing page has no search, filters, map, or photos, and a listing is plain text.
 - Every admin is notified when a listing is submitted, which would be noisy with many admins.
 - Offers expire when someone next looks at the application (or tries to act on it), not on a timer. Nobody
   sees the old status, but the expiry is recorded at that moment, not exactly at the deadline.
@@ -1321,21 +1337,25 @@ and will revisit if a patched 6.x is released.
 
 ### Henrique Oliveira
 
-_(Henrique to edit.)_ Project skeleton and authentication (PR #1); admin approval of landlords and promotion to
-admin (A1); properties, units, and floor plans (A2); the listing workflow and the admin review queue (A3);
-photos and floor plan images (A4); search filters and the map (A5); demo listings and saved listings (A6); the
-first production deploy (Nov 29). Reviewed Riley's pull requests, including finding a deadlock and a lost update
-in accepting an offer on PR #15.
+_(Henrique to edit.)_ Project skeleton and authentication (PR #1); the Cloud Run health check fix (#4); admin
+approval of landlords and promotion to admin (A1); the promote vs. accept-invite race fix (#16); properties, units,
+and floor plans (A2); the listing workflow and the admin review queue (A3); photos and floor plan images (A4),
+search filters and the map (A5), demo listings and saved listings (A6) (PRs #20–#25). Deployed main with A1, A2
+and the application, accept and notification features on Nov 29 (revision 00005). Reviewed Riley's pull
+requests, including finding a deadlock and a lost update in accepting an offer on PR #15.
 
 ### Riley Conrad
 
 - Roommate groups (B1) and the cost calculator (B2), including comparing estimates.
+- Race tests and validation fixes from the first review (#5).
 - The application rules, applications, landlord review and offers (B3/B4), and accepting an offer with row
   locking so two groups can never get the same unit (B5).
 - In-app notifications (B6 part 1).
 - The AI lease summary.
 - The AI-assisted security review and its fixes.
-- The production deploy setup: secrets in Secret Manager, migrations, and creating the first admin.
+- Production deploys (the first on Nov 24, revision 00004; then Nov 30 with A3 listings and the AI lease summary,
+  revision 00007, after attaching the Anthropic key in 00006), secrets in Secret Manager, production migrations,
+  the production admin account, and the uploads bucket.
 - Reviews on Henrique's pull requests.
 
 ## AI usage
@@ -1352,11 +1372,32 @@ in accepting an offer on PR #15.
   added changes: accept "$" and thousands commas, plain-English error messages, CHECK constraints in the database,
   cascade delete for a user's estimates, and hiding a linked group's details after the student leaves it. Claude
   Code then wrote the code, tests, and README updates.
-- **AI lease summary and estimate comparison (from the HW6 feedback):** Riley wrote the requirements. Claude Code
-  proposed a plan, and Riley approved it with changes: send the CSRF token from a small script (with a note when
-  JavaScript is off), mark the lowest lease total when it differs from the cheapest monthly cost, add owner-only
-  delete, and add the privacy and deployment notes. Claude Code then wrote the code, tests, and README updates.
-  The tests use a fake AI client, so they never call the real API.
+- **B3 (application rules, PR #7):** Riley wrote the requirements: the allowed steps, who may take each one, the
+  offer deadline, and the group size check. Claude Code wrote the rules module and its unit tests. Henrique's
+  review found that an invalid offer date crashed instead of being refused; that was fixed in the same PR.
+- **B3/B4 (applications, landlord review, offers, PR #14):** Riley wrote the requirements and the design calls
+  listed below (for example the "send documents" step and one open offer per unit). Claude Code proposed a plan
+  and, once Riley approved it, wrote the code, tests, and README updates. Before opening the PR, Riley caught that
+  an expired offer nobody had opened still blocked the unit. Review fixes: the offer deadline is now cleared when an
+  offer is rescinded (with a test), and a Known limitations note about the database backstop was added.
+- **B5 (accepting an offer with row locking, PR #15):** Claude Code wrote the accept transaction (lock the group,
+  unit, and application; re-check everything; close the other applications). Henrique's review found a deadlock
+  when two groups cross-accept, and a lost update between accepting and another group withdrawing. Riley had
+  Claude Code reproduce both with tests and fix them by locking the applications in id order and re-reading their
+  status under the lock (commit `9697dab`).
+- **B6 part 1 (notifications, PR #17):** Riley set the rules (links must be paths on this site, messages always
+  escaped, with a test using an HTML comment). Claude Code wrote the code and tests. Testing after merging the
+  accept branch found a second deadlock, between a notification write and the account lock; it was fixed by
+  locking accounts with `FOR NO KEY UPDATE`, with a regression test that fails on the old code (commit `506985f`).
+  Henrique's review led to the badge count running only on page loads, expiring due offers before listing
+  notifications, and documenting the invite timing side channel.
+- **AI lease summary and estimate comparison (from the HW6 feedback, PR #13):** Riley wrote the requirements and the
+  prompt-injection test lease (a lease with instructions hidden inside it). Claude Code proposed a plan, and Riley
+  approved it with changes: send the CSRF token from a small script (with a note when JavaScript is off), mark the
+  lowest lease total when it differs from the cheapest monthly cost, add owner-only delete, and add the privacy
+  and deployment notes. Claude Code then built the feature: code, tests, and README updates. The tests use a fake
+  AI client, so they never call the real API. Henrique's review found that the compare page crashed (500) on
+  uppercase ids and asked for the upload limit to run before the file is read; both were fixed in the same PR.
 - **Inside the app:** the lease summary itself calls **Claude Haiku 5.5** (`claude-haiku-5-5`) through the official
   `@anthropic-ai/sdk`. It's the only place the running app uses AI, and the app works without it.
 - **Security review:** Claude Code reviewed the whole app on Nov 30 and wrote the fixes we chose, with tests (see
@@ -1400,14 +1441,15 @@ We used **Claude** (chat) and **Claude Code** (the coding agent) throughout:
 
 ## Roadmap
 
-Next PR-sized tasks. **Member A:** auth hardening, listings and approval, uploads, map. **Member B:** groups,
-the application state machine, offers, and the cost calculator.
+The PR-sized tasks we planned at the start. **Member A:** auth hardening, listings and approval, uploads, map.
+**Member B:** groups, the application state machine, offers, and the cost calculator. Everything is done except
+student subleases (B6 part 2) and the on-campus room selection stretch goal.
 
-| Member A                                                                       | Member B                                                                             |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| ✅ A1. Admin: list pending landlords; approve or reject; promote to admin      | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
-| ✅ A2. Properties, units, floor plans (create/edit with ownership + tests)     | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
-| ✅ A3. Listing state machine + admin review queue with comments                | ✅ B3. Application schema + state machine + `application_events`                     |
-| A4. GCS uploads (multer memory, type/size checks) for floor plans and photos   | ✅ B4. Landlord review actions (document upload comes with A4)                       |
-| A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
-| A6. Seeded demo listings (`seed:demo`) + saved listings                        | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |
+| Member A                                                                          | Member B                                                                             |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| ✅ A1. Admin: list pending landlords; approve or reject; promote to admin         | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
+| ✅ A2. Properties, units, floor plans (create/edit with ownership + tests)        | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
+| ✅ A3. Listing state machine + admin review queue with comments                   | ✅ B3. Application schema + state machine + `application_events`                     |
+| ✅ A4. GCS uploads (multer memory, type/size checks) for floor plans and photos   | ✅ B4. Landlord review actions (document upload not built)                           |
+| ✅ A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
+| ✅ A6. Seeded demo listings (`seed:demo`) + saved listings                        | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |
