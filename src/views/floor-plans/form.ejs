@@ -2,7 +2,7 @@
 <p><a href="/properties/<%= unit.property.id %>">← <%= unit.property.name %></a></p>
 <h1><%= plan ? 'Edit ' + plan.name : 'Add a floor plan to ' + unit.label %></h1>
 <% if (errors._form) { %><p class="alert" role="alert"><%= errors._form %></p><% } %>
-<p class="muted">Uploading the floor plan image comes in a later update.</p>
+<% if (!plan) { %><p class="muted">You can add an image of the floor plan after saving it.</p><% } %>
 
 <form method="post" action="<%= plan ? '/floor-plans/' + plan.id : '/units/' + unit.id + '/floor-plans' %>" class="card" novalidate>
   <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
@@ -21,4 +21,34 @@
 
   <button type="submit" class="btn"><%= plan ? 'Save changes' : 'Add floor plan' %></button>
 </form>
+
+<% if (plan) { %>
+  <% const imageUrl = '/floor-plans/' + plan.id + '/image'; %>
+  <section class="card">
+    <h2>Image</h2>
+    <% if (plan.imageKey) { %>
+      <p><a href="<%= imageUrl %>"><img class="floor-plan-image" src="<%= imageUrl %>" alt="Floor plan: <%= plan.name %>"></a></p>
+      <form method="post" action="<%= imageUrl %>/delete">
+        <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+        <button type="submit" class="btn small secondary">Remove image</button>
+      </form>
+    <% } else { %>
+      <p class="muted">No image yet.</p>
+    <% } %>
+
+    <% if (!uploadsEnabled) { %>
+      <p class="muted">Image uploads are turned off on this server.</p>
+    <% } else { %>
+      <noscript><p class="alert">Uploading an image needs JavaScript.</p></noscript>
+      <form data-upload data-busy-label="Uploading…" method="post" action="<%= imageUrl %>" enctype="multipart/form-data" hidden>
+        <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+        <label for="image"><%= plan.imageKey ? 'Replace the image' : 'Add an image' %> (JPEG, PNG, or WebP, up to 5 MB)</label>
+        <input id="image" name="image" type="file" accept="image/jpeg,image/png,image/webp" required>
+        <button type="submit" class="btn secondary">Upload image</button>
+        <p data-upload-status class="field-error" role="alert"></p>
+      </form>
+      <script src="/js/upload-form.js" defer></script>
+    <% } %>
+  </section>
+<% } %>
 <%- include('../partials/footer') %>

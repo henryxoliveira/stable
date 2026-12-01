@@ -166,6 +166,8 @@ function floorPlanForm(editing) {
       plan,
       errors,
       values: values ?? toValues(plan),
+      // false when the server has no file store: the page says so instead of showing the form
+      uploadsEnabled: Boolean(req.app.locals.storage),
     });
   };
 }

@@ -288,6 +288,13 @@ a.btn {
 .photo-grid form {
   margin-top: 0.4rem;
 }
+.floor-plan-image {
+  display: block;
+  max-width: min(100%, 520px);
+  margin-top: 0.5rem;
+  border: 1px solid #ddd6c6;
+  border-radius: 6px;
+}
 .badge.status-approved {
   background: #d9ebe4;
   color: var(--pine-dark);

@@ -119,13 +119,19 @@ model Unit {
   @@map("units")
 }
 
-/// A floor plan for a unit. The image upload arrives with GCS uploads (A4).
+/// A floor plan for a unit, with an optional image (A4). The image file is in the
+/// storage bucket under `imageKey`; `imageType` is what it was found to be at upload.
+/// A CHECK in the migration keeps the two together (both set or both empty).
 model FloorPlan {
   id         String   @id @default(uuid()) @db.Uuid
   unitId     String   @map("unit_id") @db.Uuid
   name       String // "Main floor", unique within the unit
   squareFeet Int?     @map("square_feet")
   notes      String?
+  /// "floor-plans/<floor plan id>/<random id>": never the name of the uploaded file.
+  imageKey   String?  @unique @map("image_key")
+  /// image/jpeg, image/png, or image/webp (decided from the file's first bytes).
+  imageType  String?  @map("image_type")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 

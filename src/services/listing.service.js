@@ -96,6 +96,9 @@ export function visibleTo(user) {
 /** The address a listing photo is served from (photo.service.js checks who may load it). */
 export const photoUrl = (listingId, photoId) => `/listings/${listingId}/photos/${photoId}`;
 
+/** The address a floor plan's image is served from (floorPlanImage.service.js checks access). */
+export const floorPlanImageUrl = (floorPlanId) => `/floor-plans/${floorPlanId}/image`;
+
 /** How `user` relates to a listing they are allowed to see. */
 function viewerRole(user, listing) {
   if (user.role === 'ADMIN') return ACTORS.ADMIN;
@@ -218,6 +221,7 @@ function present(listing, role, { openApplications = 0 } = {}) {
         name: f.name,
         squareFeet: f.squareFeet,
         notes: f.notes,
+        imageUrl: f.imageKey ? floorPlanImageUrl(f.id) : null,
       })),
     },
     property: {
