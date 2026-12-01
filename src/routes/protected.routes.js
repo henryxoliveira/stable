@@ -157,12 +157,14 @@ router.post(
 
 // Floor plan images (A4). The owner sets, replaces, or removes one image per floor
 // plan; the owner, admins, and students who may see the unit's listing can load it.
-// Upload order: landlord? → valid id → their floor plan? → only then read the file.
+// Upload order: landlord? → valid id → their floor plan? → under the upload limit? →
+// only then read the file.
 router.post(
   '/floor-plans/:id/image',
   landlord,
   id,
   floorPlanImages.checkCanSet,
+  uploadLimit, // shares the 30-per-hour limit with photos
   receiveImageUpload('image'),
   floorPlanImages.create,
 );

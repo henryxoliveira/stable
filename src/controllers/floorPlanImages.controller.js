@@ -30,13 +30,18 @@ export async function remove(req, res) {
   res.redirect(editPage(id));
 }
 
-/** GET /floor-plans/:id/image: the image itself, for anyone who may see it. */
+/**
+ * GET /floor-plans/:id/image: the image itself, for anyone who may see it.
+ * `no-cache`: the address stays the same when the image is replaced or removed, so
+ * the browser must check with us every time instead of showing an old copy.
+ * (Photos can be cached for an hour: each new photo gets a new address.)
+ */
 export async function show(req, res) {
   const { buffer, contentType } = await images.readFloorPlanImage(
     req.user,
     store(req),
     req.valid.id,
   );
-  res.set({ 'Content-Type': contentType, 'Cache-Control': 'private, max-age=3600' });
+  res.set({ 'Content-Type': contentType, 'Cache-Control': 'private, no-cache' });
   res.send(buffer);
 }

@@ -136,7 +136,9 @@ this too, so they're ready when an admin approves them; they just can't publish 
   the same file store and the same checks as listing photos (see Workflow A): the type is decided from the
   file's first bytes, the file lives in the private bucket, and it is only sent by the app
   (`GET /floor-plans/:id/image`). The owner and admins can always load it; a student can only when the unit has
-  an approved listing they may see, otherwise it is a 404. Replacing an image removes the old file.
+  an approved listing they may see, otherwise it is a 404. Replacing an image removes the old file. The image
+  keeps the same address when it is replaced, so it is sent with `Cache-Control: no-cache` (the browser checks
+  every time and never shows an old copy). Floor plan uploads count toward the same 30-per-hour upload limit as photos.
 - **Money** is typed in dollars (`2400`, `2400.50`, or `$2,400.50`) and stored as integer cents (`240050`),
   parsed from the text in `src/utils/money.js` (shared with the cost calculator) so no floating-point rounding is involved. Amounts over
   $100,000, negative amounts, and more than two digits of cents are refused.
@@ -1189,8 +1191,10 @@ browser with its own cookies.
 | 223 | Logged-out visitor loads a floor plan image; an upload without a CSRF token                                   | anonymous, L     | 302 → `/login`; 403 and nothing changes                                                                                             | ✅ pass (automated)         |
 | 224 | Floor plan edit page, and with uploads turned off                                                             | L                | upload form, image, and remove button shown; turned off: 503 and a note instead of the form                                         | ✅ pass (automated)         |
 | 225 | Floor plan rows written straight into the database                                                            | none             | refused: a key without a type, a type without a key, an unknown type                                                                | ✅ pass (automated)         |
+| 226 | Floor plan image after it is replaced: the caching header                                                     | L                | `private, no-cache`, so no old copy is shown                                                                                        | ✅ pass (automated)         |
+| 227 | 31st image upload in an hour, on a floor plan                                                                 | L                | 429 before the file is read; the floor plan has no image                                                                            | ✅ pass (automated)         |
 
-Latest run (local, 2026-11-30): **543 tests, 22 files, all passing.**
+Latest run (local, 2026-12-01): **547 tests, 22 files, all passing.**
 
 ## Security review
 
