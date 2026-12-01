@@ -964,7 +964,7 @@ Use `/health` for external health checks; `/healthz` conflicts with Cloud Run's 
 ```bash
 gcloud run jobs deploy stable-seed-admin --image $IMAGE --region REGION --service-account $SA \
   --set-env-vars ADMIN_EMAIL=housing-admin@scu.edu \
-  --set-secrets DATABASE_URL=DATABASE_URL:latest,ADMIN_PASSWORD=ADMIN_PASSWORD:latest \
+  --set-secrets DATABASE_URL=DATABASE_URL:latest,SESSION_SECRET=SESSION_SECRET:latest,ADMIN_PASSWORD=ADMIN_PASSWORD:latest \
   --command node --args scripts/seed-admin.js
 gcloud run jobs execute stable-seed-admin --region REGION --wait   # re-running is harmless
 ```
@@ -987,10 +987,13 @@ copied or scraped from any site, and each description says it is a demo.
 
 ```bash
 gcloud run jobs deploy stable-seed-demo --image $IMAGE --region REGION --service-account $SA \
-  --set-secrets DATABASE_URL=DATABASE_URL:latest \
+  --set-secrets DATABASE_URL=DATABASE_URL:latest,SESSION_SECRET=SESSION_SECRET:latest \
   --command node --args scripts/seed-demo.js
 gcloud run jobs execute stable-seed-demo --region REGION --wait   # re-running adds nothing
 ```
+
+Both seed jobs need `SESSION_SECRET` as well as `DATABASE_URL`. They never use it, but the scripts load the
+app's configuration (`src/config/env.js`), which refuses to start in production without it.
 
 ### Persistence check (do after each feature deploy)
 
