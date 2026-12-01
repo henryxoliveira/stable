@@ -224,8 +224,11 @@ same moves. If you change the diagram, the test fails until the code matches (an
   - _Who can load a photo:_ the bucket has no public links. A photo is only sent by the app
     (`GET /listings/:id/photos/:photoId`), which first runs the same "may this person see this listing?" filter
     as the listing page. So a photo of a draft or an archived listing is a 404 for students, even with its address.
-  - _Order of checks on upload:_ landlord → the listing is theirs, editable, and has room → only then is the
-    file read into memory. A request that will be refused never gets 5 MB buffered.
+  - _Order of checks on upload:_ landlord → the listing is theirs, editable, and has room → under the upload
+    limit → only then is the file read into memory. A request that will be refused never gets 5 MB buffered.
+  - _Upload limit:_ 30 uploads per landlord per hour (`src/middleware/rateLimit.js`), counted before the file is
+    read. Refused files count too, because they were read into memory as well; the limit is there to protect the
+    server's memory from one account sending large files over and over.
   - The upload form is sent by a small script (`src/public/js/upload-form.js`) that puts the CSRF token in a
     header, because the token can't be read from a file upload's body before the upload is parsed.
   - In tests and local development the files are kept in memory (`createApp({ storage })`, the same idea as the
@@ -1167,8 +1170,9 @@ browser with its own cookies.
 | 213 | Owner removes a photo, then clicks remove again (a stale page)                                                | L                | row and stored file gone, back to the listing; the second click is a 404                                                            | ✅ pass (automated)         |
 | 214 | Listing page: who gets the upload form and remove buttons                                                     | L, admin         | only the owner of an editable listing; an admin sees the photos but no form                                                         | ✅ pass (automated)         |
 | 215 | Uploads turned off (no file store configured)                                                                 | L                | 503 `UPLOADS_DISABLED`; the page says photo uploads are turned off                                                                  | ✅ pass (automated)         |
+| 216 | 31st upload in an hour by one landlord (the first 30 being refused files); then another landlord              | L, L2            | 429 before the file is read, nothing saved; the other landlord's upload works                                                       | ✅ pass (automated)         |
 
-Latest run (local, 2026-11-30): **531 tests, 21 files, all passing.**
+Latest run (local, 2026-12-01): **533 tests, 21 files, all passing.**
 
 ## Security review
 
@@ -1187,7 +1191,7 @@ only in env vars or Secret Manager; a `.claude/settings.json` deny list so the A
 For the AI lease summary: uploads stay in memory (5 MB, real-PDF check), the lease is sent to the AI as data with
 an instruction to ignore instructions inside it, every AI answer is re-checked with zod before saving, AI output
 is always shown escaped, and summaries are limited to 5 per student per hour.
-For listing photos: uploads stay in memory (5 MB), the type is decided from the file's first bytes (JPEG, PNG, or
+For listing photos: uploads stay in memory (5 MB, at most 30 per user per hour), the type is decided from the file's first bytes (JPEG, PNG, or
 WebP only; never SVG), files are stored in a private bucket under names made of our own ids, and a photo is sent
 only after the same access check as its listing, with the stored content type and `X-Content-Type-Options: nosniff`.
 
