@@ -1,0 +1,65 @@
+<% const isAdmin = currentUser.role === 'ADMIN'; -%>
+<%- include('../partials/header', { title: isAdmin ? 'All listings' : 'My listings' }) %>
+<p><a href="<%= isAdmin ? '/dashboard/admin' : '/dashboard/landlord' %>">← <%= isAdmin ? 'Admin' : 'Landlord' %> dashboard</a></p>
+<h1><%= isAdmin ? 'All listings' : 'My listings' %></h1>
+<% if (isAdmin) { %>
+  <p class="muted">Every landlord's listings, for oversight. The ones waiting for a decision are in the
+    <a href="/admin/listings">review queue</a>.</p>
+<% } else { %>
+  <p class="muted">A listing is how students find one of your units. Write it, submit it for review, and
+    it goes live when a Stable admin approves it.</p>
+  <% if (currentUser.status === 'PENDING') { %>
+    <p class="alert">Your account is <strong>pending approval</strong>. You can prepare drafts now and
+      submit them once an admin approves your account.</p>
+  <% } %>
+<% } %>
+
+<section class="card">
+  <h2>Listings</h2>
+  <% if (listings.length === 0) { %>
+    <% if (isAdmin) { %>
+      <p class="muted">No listings yet.</p>
+    <% } else { %>
+      <p class="muted">You haven't created a listing yet.</p>
+    <% } %>
+  <% } else { %>
+    <ul class="rows listing-rows">
+      <% listings.forEach((listing) => { %>
+        <li>
+          <span>
+            <a href="/listings/<%= listing.id %>"><%= listing.title %></a>
+            <span class="badge status-<%= listing.status.toLowerCase() %>"><%= listing.statusLabel %></span>
+            <%# accept leases the unit but leaves the listing APPROVED, so say it's taken %>
+            <% if (listing.unit.status === 'LEASED') { %><span class="badge leased">Leased</span><% } %><br>
+            <span class="muted"><%= listing.property.name %>, <%= listing.unit.label %> ·
+              <%= formatCents(listing.unit.rentCents) %> per month<% if (isAdmin) { %> · <%= listing.ownerEmail %><% } %></span>
+            <% if (listing.reviewComment) { %><br><span class="review-note">Admin: “<%= listing.reviewComment %>”</span><% } %>
+          </span>
+          <% if (listing.viewer.canEdit) { %>
+            <span class="actions"><a class="btn small secondary" href="/listings/<%= listing.id %>/edit">Edit</a></span>
+          <% } %>
+        </li>
+      <% }) %>
+    </ul>
+  <% } %>
+</section>
+
+<% if (!isAdmin) { %>
+  <section class="card">
+    <h2>Units without a listing</h2>
+    <% if (unlistedUnits.length === 0) { %>
+      <p class="muted">Every available unit has a listing. To list another place, add it under
+        <a href="/properties">Properties</a> first.</p>
+    <% } else { %>
+      <ul class="rows listing-rows">
+        <% unlistedUnits.forEach((unit) => { %>
+          <li>
+            <span><%= unit.property.name %>, <%= unit.label %></span>
+            <span class="actions"><a class="btn small" href="/units/<%= unit.id %>/listings/new">Create a listing</a></span>
+          </li>
+        <% }) %>
+      </ul>
+    <% } %>
+  </section>
+<% } %>
+<%- include('../partials/footer') %>

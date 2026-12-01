@@ -228,6 +228,120 @@ a.btn {
   border-radius: 6px;
   font: inherit;
 }
+/* Listings (A3): the browse grid, status badges, and the review forms. */
+.card input[type='date'] {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #c9c4b8;
+  border-radius: 6px;
+  font: inherit;
+  background: #fff;
+}
+.listing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 1.25rem;
+}
+.listing-grid .card + .card {
+  margin-top: 0;
+}
+.listing-card {
+  padding: 1.25rem 1.5rem;
+}
+.listing-card h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.nowrap {
+  white-space: nowrap;
+}
+.listing-card p {
+  margin: 0.4rem 0 0;
+}
+.listing-card .price {
+  font-size: 1.1rem;
+}
+.badge.status-approved {
+  background: #d9ebe4;
+  color: var(--pine-dark);
+}
+.badge.status-submitted,
+.badge.status-changes_requested {
+  background: #fdf3df;
+  color: #6b4a08;
+}
+.badge.leased {
+  background: var(--pine-dark);
+  color: #fff;
+}
+.badge.status-rejected {
+  background: #f6dcd7;
+  color: var(--danger);
+}
+h1 .badge,
+h2 .badge,
+h3 .badge {
+  font-weight: 400;
+  vertical-align: middle;
+}
+.review-note {
+  color: #6b4a08;
+}
+/* Listing rows: the text takes the free space and wraps; the button stays on the right. */
+.listing-rows li {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 1rem;
+}
+.listing-rows li > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.listing-rows .actions {
+  flex: 0 0 auto;
+}
+.moves > .btn {
+  margin-top: 0;
+}
+/* Text a person typed in a big box: keep their line breaks. */
+.prose {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.decisions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.decision,
+.archive {
+  border: 1px solid #ece6d9;
+  border-radius: var(--radius);
+  padding: 0.25rem 1rem 1rem;
+}
+.decision {
+  display: flex;
+  flex-direction: column;
+}
+.decision .btn {
+  margin-top: auto;
+  align-self: flex-start;
+}
+.decision textarea {
+  margin-bottom: 1rem;
+}
+.decision .field-error {
+  margin: -0.75rem 0 1rem;
+}
+.archive {
+  margin-top: 1rem;
+}
+.btn.secondary.danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
 .unit + .unit {
   border-top: 1px solid #ece6d9;
   margin-top: 1rem;

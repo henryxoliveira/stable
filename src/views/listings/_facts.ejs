@@ -1,0 +1,5 @@
+<%# One line of facts about a unit: "2 bedrooms · fits 3 · 1.5 baths · 850 sq ft". Expects `unit`. %>
+<%= unit.bedrooms === 0 ? 'Studio' : unit.bedrooms + (unit.bedrooms === 1 ? ' bedroom' : ' bedrooms') %> ·
+fits <%= unit.beds %> <%= unit.beds === 1 ? 'person' : 'people' %> ·
+<%= unit.bathrooms %> <%= unit.bathrooms === 1 ? 'bath' : 'baths' %><% if (unit.squareFeet) { %> ·
+<%= unit.squareFeet.toLocaleString('en-US') %> sq ft<% } %>

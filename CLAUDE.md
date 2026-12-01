@@ -113,6 +113,13 @@ only by group members, the listing owner, and admins. PENDING accounts can log i
   Every decision writes an `account_events` row.
 - **Listing:** `draft → submitted → (changes_requested → submitted)* → approved | rejected`, and `approved → archived`.
   A comment is required for changes_requested. Only approved listings are visible to students and the map.
+  The rules (states, moves, who may make each move, the comment rule) live in `src/services/listing.workflow.js`
+  and must match the README diagram. A listing advertises ONE unit and belongs to the unit's property owner.
+  One live listing per unit (a partial unique index backs this up). The text is editable only as a draft or
+  after it was returned. Students see listings through `visibleTo()` in `src/services/listing.service.js`
+  (APPROVED + ACTIVE landlord, filtered in the query) and can apply only to a unit with an approved listing.
+  **Archive** = one transaction, locks listing → unit → the unit's open applications (by id): the applications
+  become `CLOSED` with a SYSTEM event and a notification. Every status change writes a `listing_events` row.
 - **Roommate group:** per term. Invite by email, accept or decline. One active group per student per term.
   The group is "ready" when every member has accepted.
 - **Application:** `submitted → docs_requested → submitted → under_review → offered → accepted | declined | expired`.

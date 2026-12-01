@@ -1,0 +1,164 @@
+<%- include('../partials/header', { title: listing.title }) %>
+<%
+  const role = listing.viewer.role; // 'STUDENT', 'OWNER' (the landlord), or 'ADMIN'
+  const isOwner = role === 'OWNER';
+  const isAdmin = role === 'ADMIN';
+  const move = (slug) => listing.viewer.moves.find((m) => m.slug === slug);
+  const { unit, property, costs } = listing;
+  const back = isAdmin
+    ? { href: '/admin/listings', label: 'Review queue' }
+    : { href: '/listings', label: isOwner ? 'My listings' : 'All listings' };
+%>
+<p><a href="<%= back.href %>">← <%= back.label %></a></p>
+<h1><%= listing.title %>
+  <% if (role !== 'STUDENT') { %><span class="badge status-<%= listing.status.toLowerCase() %>"><%= listing.statusLabel %></span><% if (listing.unit.status === 'LEASED') { %> <span class="badge leased">Leased</span><% } %><% } %></h1>
+<p><%= property.name %> · <%= property.address %>, <%= property.city %>, <%= property.state %> <%= property.postalCode %></p>
+
+<% if (errors._form) { %><p class="alert" role="alert"><%= errors._form %></p><% } %>
+
+<% if (role !== 'STUDENT') { %>
+  <%# ---- Review status and actions: the landlord and admins only ---- %>
+  <section class="card">
+    <h2><%= isAdmin ? 'Review' : 'Status' %></h2>
+    <% if (isAdmin) { %><p class="muted">Landlord: <%= listing.ownerEmail %> · <a href="/properties/<%= property.id %>">their property page</a></p><% } %>
+
+    <% if (listing.status === 'DRAFT') { %>
+      <p><%= isOwner ? 'This is a draft. Only you can see it. Submit it for review when it is ready.' : 'A draft. The landlord has not submitted it yet.' %></p>
+    <% } else if (listing.status === 'SUBMITTED') { %>
+      <p><%= isOwner ? 'Waiting for a Stable admin to review it. It cannot be edited while it is in review.' : 'Waiting for a decision. Read the listing below, then approve it, return it with a comment, or reject it.' %></p>
+    <% } else if (listing.status === 'CHANGES_REQUESTED') { %>
+      <p class="alert"><strong>An admin asked for changes:</strong> “<%= listing.reviewComment %>”</p>
+      <p><%= isOwner ? 'Edit the listing, then submit it again.' : 'Waiting for the landlord to revise and resubmit it.' %></p>
+    <% } else if (listing.status === 'APPROVED') { %>
+      <p>Approved. Students can see this listing<%= unit.status === 'AVAILABLE' ? ' and apply' : '' %>.
+        <a href="/units/<%= unit.id %>/applications">See the applications for this unit</a>.</p>
+    <% } else if (listing.status === 'REJECTED') { %>
+      <p class="alert"><strong>This listing was rejected.</strong>
+        <% if (listing.reviewComment) { %>“<%= listing.reviewComment %>”<% } %></p>
+      <% if (isOwner) { %><p>A rejected listing can't be changed. You can
+        <a href="/units/<%= unit.id %>/listings/new">create a new listing</a> for this unit.</p><% } %>
+    <% } else if (listing.status === 'ARCHIVED') { %>
+      <% if (listing.reviewComment) { %>
+        <p class="alert"><strong>An admin archived this listing:</strong> “<%= listing.reviewComment %>”</p>
+      <% } %>
+      <p>Archived. Students can no longer see it.
+        <% if (isOwner && unit.status === 'AVAILABLE') { %>To list the unit again,
+          <a href="/units/<%= unit.id %>/listings/new">create a new listing</a>.<% } %></p>
+    <% } %>
+
+    <% if (isOwner && (listing.viewer.canEdit || move('submit'))) { %>
+      <div class="moves">
+        <% if (listing.viewer.canEdit) { %><a class="btn secondary" href="/listings/<%= listing.id %>/edit">Edit listing</a><% } %>
+        <% if (move('submit') && currentUser.status === 'ACTIVE') { %>
+          <form method="post" action="/listings/<%= listing.id %>/submit" class="move">
+            <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+            <button type="submit" class="btn"><%= move('submit').label %></button>
+          </form>
+        <% } %>
+      </div>
+      <% if (move('submit') && currentUser.status !== 'ACTIVE') { %>
+        <p class="muted">You can submit this for review once an admin approves your account.</p>
+      <% } %>
+    <% } %>
+
+    <% if (isAdmin && move('approve')) { %>
+      <div class="decisions">
+        <form method="post" action="/admin/listings/<%= listing.id %>/approve" class="decision">
+          <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+          <h3>Approve</h3>
+          <p class="muted">Students will see it right away.</p>
+          <button type="submit" class="btn"><%= move('approve').label %></button>
+        </form>
+        <form method="post" action="/admin/listings/<%= listing.id %>/request-changes" class="decision" novalidate>
+          <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+          <h3>Return it</h3>
+          <label for="changes-comment">What should the landlord change?</label>
+          <textarea id="changes-comment" name="comment" rows="3" maxlength="500" required><%= errors.comment ? (values.comment || '') : '' %></textarea>
+          <%- include('../partials/field-error', { field: 'comment' }) %>
+          <button type="submit" class="btn secondary"><%= move('request-changes').label %></button>
+        </form>
+        <form method="post" action="/admin/listings/<%= listing.id %>/reject" class="decision">
+          <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+          <h3>Reject</h3>
+          <label for="reject-comment">Reason (optional, the landlord sees it)</label>
+          <textarea id="reject-comment" name="comment" rows="3" maxlength="500"></textarea>
+          <button type="submit" class="btn secondary danger"><%= move('reject').label %></button>
+        </form>
+      </div>
+    <% } %>
+
+    <% if (move('archive')) { %>
+      <form method="post" action="/listings/<%= listing.id %>/archive" class="archive">
+        <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+        <h3>Take it down</h3>
+        <p class="muted">Archiving hides the listing from students and can't be undone.
+          <% if (listing.openApplications > 0) { %>
+            It also closes this unit's <strong><%= listing.openApplications %> open <%= listing.openApplications === 1 ? 'application' : 'applications' %></strong>, and each group is told.
+          <% } %></p>
+        <% if (isAdmin) { %>
+          <label for="archive-comment">Reason (optional, the landlord sees it)</label>
+          <input id="archive-comment" name="comment" type="text" maxlength="500">
+        <% } %>
+        <button type="submit" class="btn secondary"><%= move('archive').label %></button>
+      </form>
+    <% } %>
+  </section>
+<% } %>
+
+<%# ---- The public details: what students read ---- %>
+<section class="card">
+  <h2>About this place</h2>
+  <p><%- include('_facts', { unit }) %></p>
+  <p>Available from <strong><%= formatDateOnly(listing.availableFrom) %></strong> ·
+    lease of <strong><%= listing.leaseMonths %> <%= listing.leaseMonths === 1 ? 'month' : 'months' %></strong></p>
+  <p class="prose"><%= listing.description %></p>
+  <% if (property.description) { %>
+    <h3>The property</h3>
+    <p class="prose"><%= property.description %></p>
+  <% } %>
+  <% if (unit.floorPlans.length > 0) { %>
+    <h3>Floor plans</h3>
+    <ul>
+      <% unit.floorPlans.forEach((plan) => { %>
+        <li><%= plan.name %><% if (plan.squareFeet) { %> · <%= plan.squareFeet.toLocaleString('en-US') %> sq ft<% } %>
+          <% if (plan.notes) { %><span class="muted">· <%= plan.notes %></span><% } %></li>
+      <% }) %>
+    </ul>
+  <% } %>
+</section>
+
+<section class="card">
+  <h2>Monthly cost</h2>
+  <table class="breakdown">
+    <tr><th scope="row">Rent</th><td><%= formatCents(unit.rentCents) %></td></tr>
+    <tr><th scope="row">Utilities</th><td><%= formatCents(unit.utilitiesCents) %></td></tr>
+    <tr><th scope="row">Parking</th><td><%= formatCents(unit.parkingCents) %></td></tr>
+    <tr class="total"><th scope="row">Total for the whole unit</th><td><%= formatCents(costs.monthlyTotalCents) %></td></tr>
+  </table>
+  <% if (costs.people > 1) { %>
+    <p class="result">With <%= costs.people %> people sharing, that is at most
+      <strong><%= formatCents(costs.perPersonCents) %></strong> each per month.</p>
+  <% } %>
+  <% if (role === 'STUDENT') { %>
+    <p class="muted">Try other group sizes in the <a href="/costs">cost calculator</a>.</p>
+  <% } %>
+</section>
+
+<% if (role === 'STUDENT') { %>
+  <section class="card">
+    <h2>Apply</h2>
+    <% if (listing.viewer.canApply) { %>
+      <p>Roommate groups apply together. Your group needs to fit the unit (up to <%= unit.beds %>
+        <%= unit.beds === 1 ? 'person' : 'people' %>), and everyone invited must have accepted.</p>
+      <p><a class="btn" href="/units/<%= unit.id %>/apply">Apply as a group</a></p>
+    <% } else { %>
+      <p class="muted">This unit has been leased, so it isn't taking applications.</p>
+    <% } %>
+  </section>
+<% } else { %>
+  <section class="card">
+    <h2>History</h2>
+    <%- include('_history', { listing }) %>
+  </section>
+<% } %>
+<%- include('../partials/footer') %>

@@ -7,6 +7,7 @@
  * label (409). 403/404 go to the central error handler, so nothing leaks.
  */
 import * as properties from '../services/property.service.js';
+import { STATE_LABELS as LISTING_LABELS } from '../services/listing.workflow.js';
 import { HttpError } from '../utils/httpError.js';
 import { centsToInput, formatCents } from '../utils/money.js';
 import { wantsJson } from '../utils/request.js';
@@ -54,7 +55,7 @@ export async function apiIndex(req, res) {
 /** GET /properties/:id */
 export async function show(req, res) {
   const property = await properties.getProperty(req.user, req.valid.id);
-  res.render('properties/show', { property, formatCents });
+  res.render('properties/show', { property, formatCents, LISTING_LABELS });
 }
 
 /** GET /api/properties/:id */

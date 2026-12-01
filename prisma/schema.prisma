@@ -46,6 +46,7 @@ model User {
   ownedGroups       RoommateGroup[]
   groupMemberships  GroupMember[]
   properties        Property[]
+  listingEvents     ListingEvent[]
   sentInvitations   GroupInvitation[]
   groupEvents       GroupEvent[]
   costEstimates     CostEstimate[]
@@ -111,6 +112,7 @@ model Unit {
 
   property     Property      @relation(fields: [propertyId], references: [id])
   floorPlans   FloorPlan[]
+  listings     Listing[]
   applications Application[]
 
   @@unique([propertyId, label])
@@ -131,6 +133,74 @@ model FloorPlan {
 
   @@unique([unitId, name])
   @@map("floor_plans")
+}
+
+// ---------------------------------------------------------------------------
+// Listings (roadmap A3). The rules (states, moves, who may make each move) live
+// in src/services/listing.workflow.js; database access and authorization in
+// src/services/listing.service.js. CHECK constraints and the "one live listing
+// per unit" unique index are added in the migration SQL.
+// ---------------------------------------------------------------------------
+
+/// Same values as STATES in listing.workflow.js. Students only ever see APPROVED.
+enum ListingStatus {
+  DRAFT
+  SUBMITTED
+  CHANGES_REQUESTED
+  APPROVED
+  REJECTED
+  ARCHIVED
+}
+
+/// Who made a move. Same values as ACTORS in listing.workflow.js.
+enum ListingActor {
+  OWNER
+  ADMIN
+}
+
+/// The advertisement for one unit. Rent, beds, and the address come from the
+/// unit and its property; the listing adds what students read. It belongs to
+/// whoever owns the unit's property (there is no owner column of its own).
+model Listing {
+  id            String        @id @default(uuid()) @db.Uuid
+  unitId        String        @map("unit_id") @db.Uuid
+  status        ListingStatus @default(DRAFT)
+  title         String
+  description   String
+  /// First day a group could move in: a calendar date with no time of day.
+  availableFrom DateTime      @map("available_from") @db.Date
+  leaseMonths   Int           @map("lease_months") // 1 to 24
+  /// When it was last submitted (the admin review queue is oldest first).
+  submittedAt   DateTime?     @map("submitted_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  unit   Unit           @relation(fields: [unitId], references: [id])
+  events ListingEvent[]
+
+  @@index([unitId])
+  @@index([status, submittedAt])
+  @@map("listings")
+}
+
+/// Append-only audit trail: one row per status change (who, from, to, comment, when).
+/// An admin's comment when returning or rejecting a listing is stored here.
+model ListingEvent {
+  id         String         @id @default(uuid()) @db.Uuid
+  listingId  String         @map("listing_id") @db.Uuid
+  actorId    String         @map("actor_id") @db.Uuid
+  actorType  ListingActor   @map("actor_type")
+  /// Null for the first row (the draft was created).
+  fromStatus ListingStatus? @map("from_status")
+  toStatus   ListingStatus  @map("to_status")
+  comment    String?
+  createdAt  DateTime       @default(now()) @map("created_at")
+
+  listing Listing @relation(fields: [listingId], references: [id])
+  actor   User    @relation(fields: [actorId], references: [id])
+
+  @@index([listingId, createdAt])
+  @@map("listing_events")
 }
 
 /// Server-side sessions, owned by connect-pg-simple (express-session store).
@@ -326,7 +396,7 @@ enum ApplicationStatus {
   EXPIRED
   REJECTED
   WITHDRAWN
-  /// Closed by the system when the unit is leased to another group, or this group accepts another place.
+  /// Closed by the system when the unit is leased to another group, this group accepts another place, or the listing is archived.
   CLOSED
 }
 
@@ -400,6 +470,11 @@ enum NotificationType {
   APPLICATION_CLOSED
   OFFER_EXPIRED
   GROUP_INVITE
+  LISTING_SUBMITTED
+  LISTING_APPROVED
+  LISTING_CHANGES_REQUESTED
+  LISTING_REJECTED
+  LISTING_ARCHIVED
 }
 
 /// One message for one user. Only that user can ever read it or mark it read.
