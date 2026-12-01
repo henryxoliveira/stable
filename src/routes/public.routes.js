@@ -6,13 +6,20 @@
 import { Router } from 'express';
 import * as auth from '../controllers/auth.controller.js';
 import { validate } from '../middleware/validate.js';
-import { authRateLimit } from '../middleware/rateLimit.js';
+import { authRateLimit, loginEmailRateLimit } from '../middleware/rateLimit.js';
 import { loginSchema, registerSchema } from '../validation/auth.schemas.js';
 
 const router = Router();
 
 router.get('/login', auth.showLogin);
-router.post('/login', authRateLimit, validate(loginSchema, { view: 'auth/login' }), auth.login);
+// Two login limits: per IP (all attempts) and per email (failed attempts only).
+router.post(
+  '/login',
+  authRateLimit,
+  loginEmailRateLimit,
+  validate(loginSchema, { view: 'auth/login' }),
+  auth.login,
+);
 
 router.get('/register', auth.showRegister);
 router.post(

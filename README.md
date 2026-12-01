@@ -380,8 +380,9 @@ strict JSON schema), but AI models can still make mistakes. So the server checks
   text, the AI's full answer, or the key.
 
 **Upload rules.** PDF only (the file must really start with `%PDF`, whatever its name), at most 5 MB, one file.
-A student can make **5 summaries per hour**; rejected files don't count. Over the limit, the upload is
-refused (429) before the file is even read. The upload is sent with a small script
+A student can make **5 summaries per hour**; rejected files don't count. Two more limits protect the AI bill:
+**10 per hour from one IP address** (one person with many accounts) and **50 per day across all users**. Over
+any limit, the upload is refused (429) before the file is even read. The upload is sent with a small script
 (`src/public/js/lease-upload.js`) that adds the CSRF token as a header; without JavaScript, the page explains
 that the upload needs it.
 
@@ -995,6 +996,16 @@ browser with its own cookies.
 | 169 | Estimate linked to a group with 1 member, and with 2 members                                                  | A, B             | "1 member now" / "2 members now"                                                                                                    | ✅ pass (automated)         |
 | 170 | Compare with UPPERCASE ids; the same id twice as a/A                                                          | student          | 200 (was a 500); a/A of the same id is a duplicate, 400                                                                             | ✅ pass (automated)         |
 | 171 | Sixth upload in an hour, sent as a non-PDF                                                                    | student          | 429 before the file is read or checked (not 400); the AI is never called                                                            | ✅ pass (automated)         |
+| 172 | Eleven summaries in an hour from one IP, by three students; then the third student from another IP            | A, S, T          | 10 succeed, the 11th gets 429 ("from your network"); the refused try doesn't count, so 201 from another IP                          | ✅ pass (automated)         |
+| 173 | Site-wide daily cap (set to 3 for the test), spread over two students and three IPs                           | A, S             | 3 succeed (a rejected file doesn't count), the 4th gets 429 ("today's limit"); the AI is called 3 times                             | ✅ pass (automated)         |
+| 174 | Five wrong passwords for one email (from new browsers, mixed letter case), then the right password            | student          | 401 ×5, then 429 "Too many attempts"; another account still logs in                                                                 | ✅ pass (automated)         |
+| 175 | Six wrong passwords for an existing email and for an unknown email                                            | student, anon    | the same statuses (401 ×5, then 429) and the same page for both                                                                     | ✅ pass (automated)         |
+| 176 | Seven successful logins, then four wrong passwords, then the right one                                        | student          | all logins 302 and failures 401: successful logins don't count                                                                      | ✅ pass (automated)         |
+| 177 | Log in                                                                                                        | student          | the session stores the login time                                                                                                   | ✅ pass (automated)         |
+| 178 | A session used every day: login time set to 29 days ago, then 30 days + 1 minute ago                          | student          | 200, then 401 and the session row deleted; pages redirect to `/login`; logging in again works                                       | ✅ pass (automated)         |
+| 179 | A session from before the 30-day rule (no login time stored)                                                  | student          | 401; the session row deleted                                                                                                        | ✅ pass (automated)         |
+| 180 | Unexpected error (Prisma-like, with an email in its details) in production                                    | unit test        | log has only name, code, message, and route pattern; no ids, query, or email; client gets the generic 500                           | ✅ pass (automated)         |
+| 181 | The same error outside production                                                                             | unit test        | full error object logged (stack and details)                                                                                        | ✅ pass (automated)         |
 
 Latest run (local, 2026-11-28): **328 tests, 16 files, all passing.**
 
@@ -1029,6 +1040,13 @@ Dependency audit after adding the AI lease summary (`npm audit`, 2026-11-25): ad
 `multer` brought **no new findings**. The totals were the same before and after: 4 high and 3 moderate, all in the
 Prisma CLI's tooling (`deepmerge-ts`, `effect`) and ESLint (`minimatch`), used only at build, migrate, and lint
 time. None is reachable from HTTP requests.
+
+Dependency audit after the security fixes (`npm audit`, 2026-11-30): `npm audit fix` (without `--force`) updated
+ESLint and `minimatch` (dev only), which fixed the 3 moderate findings. The 4 high findings that remain are
+`deepmerge-ts` and `effect` inside the Prisma **CLI** (`prisma` → `@prisma/config`). That code runs only at build
+time (`prisma generate`) and in the migration job, on our own schema and config, so no HTTP request can reach it.
+The only fix is Prisma 7, a breaking upgrade (its generator emits TypeScript), so we are staying on Prisma 6
+and will revisit if a patched 6.x is released.
 
 ## Known limitations
 
@@ -1076,7 +1094,12 @@ time. None is reachable from HTTP requests.
   an estimate, and nothing from the AI is saved into an estimate automatically.
 - The tests prove that the lease is sent as data and that the AI's answer is treated as data, using a fake AI.
   They can't prove how the real model behaves with every tricky document.
-- The lease summary rate limit (5 per hour) is counted in memory per Cloud Run instance, like the login limit.
+- The lease summary limits (5 per student and 10 per IP per hour, 50 per day site-wide) are counted in memory
+  per Cloud Run instance, like the login limits, so with several instances the real ceilings are higher.
+- Login is also limited to 5 failed attempts per email per 15 minutes. Someone who knows a student's email can
+  use this to lock that account out for 15 minutes.
+- Sessions end 30 days after login even if they are in use. When this rule was deployed, sessions without a
+  stored login time were ended once, so everyone logged in again.
 - Password-protected or damaged PDFs can't be read; the student gets a friendly message and can enter costs by hand.
 - Uploading a lease needs JavaScript (to send the CSRF token as a header).
 - TODO: add more as features land.
