@@ -38,7 +38,7 @@ npm run db:migrate -- --name <change>   # create + apply a migration (dev DB onl
 npm run db:deploy          # apply pending migrations (prod / Cloud Run Job)
 npm run db:test:deploy     # apply migrations to the test DB
 npm run seed:admin         # create first admin from ADMIN_EMAIL/ADMIN_PASSWORD (idempotent)
-npm run seed:demo          # demo listings (placeholder)
+npm run seed:demo          # 8 invented properties with approved listings (idempotent; needs an admin first)
 ```
 
 ## Stack
@@ -51,8 +51,15 @@ npm run seed:demo          # demo listings (placeholder)
   or extend the CSP deliberately), csrf-sync (synchronizer token in session: forms send `_csrf`, fetch sends
   `x-csrf-token`), express-rate-limit on login/register, zod validation.
 - Cookies: HttpOnly, SameSite=Lax, Secure in production (`trust proxy` is set for Cloud Run).
-- Files (planned): multer memory storage → `@google-cloud/storage`, bucket `GCS_BUCKET`, type + size checks.
-- Map (planned): Leaflet + OpenStreetMap tiles, fed by a login-protected JSON endpoint.
+- Files: multer memory storage → the file store (`src/services/storage.service.js`: the private `GCS_BUCKET`
+  bucket in production, memory in dev and tests; inject one with `createApp({ storage })`). The type is decided
+  from the file's first bytes (`src/utils/fileType.js`), 5 MB cap. Files are only sent by routes that check
+  access first (`src/services/photo.service.js`). Multipart forms send the CSRF token in the `x-csrf-token`
+  header (`src/public/js/upload-form.js`), because the body isn't parsed yet when CSRF is checked.
+- Map: `/map` (students). Leaflet 1.9.4 is vendored in `src/public/vendor/leaflet/`; `src/public/js/map.js` draws
+  the pins from `GET /api/map/listings`, which reuses the list's rows and filters (`browseRows()` in
+  `listing.service.js`). Distances come from `src/utils/geo.js` (haversine, from `SCU_LOCATION`). The CSP allows
+  images from `https://tile.openstreetmap.org` and nothing else new.
 - Tests: Vitest + Supertest against `DATABASE_URL_TEST` (separate Neon branch, or Postgres in CI).
 - Deploy: Dockerfile → Cloud Run. Migrations run as a Cloud Run Job (`npx prisma migrate deploy`) before deploy.
 

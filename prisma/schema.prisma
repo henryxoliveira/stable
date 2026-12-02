@@ -51,6 +51,7 @@ model User {
   groupEvents       GroupEvent[]
   costEstimates     CostEstimate[]
   leaseSummaries    LeaseSummary[]
+  savedListings     SavedListing[]
   applicationEvents ApplicationEvent[]
   notifications     Notification[]
 
@@ -119,13 +120,19 @@ model Unit {
   @@map("units")
 }
 
-/// A floor plan for a unit. The image upload arrives with GCS uploads (A4).
+/// A floor plan for a unit, with an optional image (A4). The image file is in the
+/// storage bucket under `imageKey`; `imageType` is what it was found to be at upload.
+/// A CHECK in the migration keeps the two together (both set or both empty).
 model FloorPlan {
   id         String   @id @default(uuid()) @db.Uuid
   unitId     String   @map("unit_id") @db.Uuid
   name       String // "Main floor", unique within the unit
   squareFeet Int?     @map("square_feet")
   notes      String?
+  /// "floor-plans/<floor plan id>/<random id>": never the name of the uploaded file.
+  imageKey   String?  @unique @map("image_key")
+  /// image/jpeg, image/png, or image/webp (decided from the file's first bytes).
+  imageType  String?  @map("image_type")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
@@ -175,8 +182,10 @@ model Listing {
   createdAt     DateTime      @default(now()) @map("created_at")
   updatedAt     DateTime      @updatedAt @map("updated_at")
 
-  unit   Unit           @relation(fields: [unitId], references: [id])
-  events ListingEvent[]
+  unit    Unit           @relation(fields: [unitId], references: [id])
+  events  ListingEvent[]
+  photos  ListingPhoto[]
+  savedBy SavedListing[]
 
   @@index([unitId])
   @@index([status, submittedAt])
@@ -201,6 +210,44 @@ model ListingEvent {
 
   @@index([listingId, createdAt])
   @@map("listing_events")
+}
+
+/// A photo of a listing (roadmap A4). The file itself is in the storage bucket under
+/// `storageKey`; this row records what it is. Photos can be added or removed only
+/// while the listing is editable, so students see exactly what an admin approved.
+/// CHECK constraints (size 1 byte to 5 MB, the three image types) are in the migration SQL.
+model ListingPhoto {
+  id          String   @id @default(uuid()) @db.Uuid
+  listingId   String   @map("listing_id") @db.Uuid
+  /// "listings/<listing id>/<photo id>": never the name of the uploaded file.
+  storageKey  String   @unique @map("storage_key")
+  /// Decided from the file's first bytes: image/jpeg, image/png, or image/webp.
+  contentType String   @map("content_type")
+  byteSize    Int      @map("byte_size")
+  /// Upload order within the listing (0 first). The first photo is the thumbnail.
+  position    Int
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  listing Listing @relation(fields: [listingId], references: [id])
+
+  @@index([listingId, position])
+  @@map("listing_photos")
+}
+
+/// A listing a student saved to come back to (roadmap A6). One row per student
+/// per listing (the primary key), so saving twice can't make two. Saving gives no
+/// extra access: the Saved page still filters by what the student may see.
+model SavedListing {
+  userId    String   @map("user_id") @db.Uuid
+  listingId String   @map("listing_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing Listing @relation(fields: [listingId], references: [id])
+
+  @@id([userId, listingId])
+  @@index([listingId])
+  @@map("saved_listings")
 }
 
 /// Server-side sessions, owned by connect-pg-simple (express-session store).

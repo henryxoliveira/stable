@@ -11,6 +11,9 @@ import * as dashboard from '../controllers/dashboard.controller.js';
 import * as groups from '../controllers/groups.controller.js';
 import * as props from '../controllers/properties.controller.js';
 import * as listings from '../controllers/listings.controller.js';
+import * as photos from '../controllers/photos.controller.js';
+import * as saved from '../controllers/saved.controller.js';
+import * as floorPlanImages from '../controllers/floorPlanImages.controller.js';
 import * as admin from '../controllers/admin.controller.js';
 import * as notifications from '../controllers/notifications.controller.js';
 import { requireActiveAccount, requireRole } from '../middleware/auth.js';
@@ -24,8 +27,11 @@ import { validate } from '../middleware/validate.js';
 import { z } from 'zod';
 import {
   MOVE_BODIES as LISTING_MOVE_BODIES,
+  browseQuery,
   listingIdParams,
   listingSchema,
+  photoIdParams,
+  unsaveBody,
 } from '../validation/listing.schemas.js';
 import { promoteSchema, rejectSchema, userIdParams } from '../validation/admin.schemas.js';
 import {
@@ -43,8 +49,8 @@ import {
   estimateIdParams,
 } from '../validation/cost.schemas.js';
 import { leaseIdParams } from '../validation/leaseTerms.schema.js';
-import { receiveLeaseUpload, requirePdf } from '../middleware/upload.js';
-import { leaseDailyCap, leaseSummaryLimit } from '../middleware/rateLimit.js';
+import { receiveImageUpload, receiveLeaseUpload, requirePdf } from '../middleware/upload.js';
+import { leaseDailyCap, leaseSummaryLimit, uploadLimit } from '../middleware/rateLimit.js';
 import {
   MOVE_BODIES,
   applicationIdParams,
@@ -152,6 +158,22 @@ router.post(
   props.updateFloorPlan,
 );
 
+// Floor plan images (A4). The owner sets, replaces, or removes one image per floor
+// plan; the owner, admins, and students who may see the unit's listing can load it.
+// Upload order: landlord? → valid id → their floor plan? → under the upload limit? →
+// only then read the file.
+router.post(
+  '/floor-plans/:id/image',
+  landlord,
+  id,
+  floorPlanImages.checkCanSet,
+  uploadLimit, // shares the 30-per-hour limit with photos
+  receiveImageUpload('image'),
+  floorPlanImages.create,
+);
+router.post('/floor-plans/:id/image/delete', landlord, id, floorPlanImages.remove);
+router.get('/floor-plans/:id/image', id, floorPlanImages.show);
+
 // Listings (A3). A listing advertises one unit and goes draft → submitted →
 // approved (or returned with a comment, or rejected) → archived. The rules are in
 // services/listing.workflow.js; services/listing.service.js checks ownership and
@@ -161,6 +183,7 @@ router.post(
 // (Student subleases, B6 part 2, will open the landlord routes to students.)
 const listingId = validate(listingIdParams, { source: 'params' });
 const listingForm = (view) => validate(listingSchema, { view });
+const browseFilters = validate(browseQuery, { source: 'query' });
 /** The middleware for one move: who may call it, then ids, then the body, then the handler. */
 const listingMove = (slug, ...guards) => [
   ...guards,
@@ -170,8 +193,21 @@ const listingMove = (slug, ...guards) => [
 ];
 
 // Every role may open the list and a listing; the service filters what each one gets.
-router.get('/listings', listings.index);
-router.get('/api/listings', listings.apiIndex);
+// Students can narrow the list (price per person, people it fits, miles from SCU).
+router.get(
+  '/listings',
+  validate(browseQuery, { source: 'query', view: listings.browseInvalid }),
+  listings.index,
+);
+router.get('/api/listings', browseFilters, listings.apiIndex);
+// The map's pins: the same rows and filters as the list, for students.
+router.get('/api/map/listings', requireRole('STUDENT'), browseFilters, listings.apiMap);
+router.get(
+  '/map',
+  requireRole('STUDENT'),
+  validate(browseQuery, { source: 'query', view: listings.mapInvalid }),
+  listings.map,
+);
 router.get('/listings/:id', listingId, listings.show);
 router.get('/api/listings/:id', listingId, listings.apiShow);
 
@@ -193,6 +229,38 @@ router.post(
   ['/listings/:id/archive', '/api/listings/:id/archive'],
   ...listingMove('archive', landlordOrAdmin),
 );
+
+// Saved listings (A6): a student's own bookmarks. Students only; the service
+// checks the listing is one they may see (404) and filters every query by their id.
+router.get('/saved', requireRole('STUDENT'), saved.index);
+router.get('/api/saved', requireRole('STUDENT'), saved.apiIndex);
+router.post('/saved/remove-unavailable', requireRole('STUDENT'), saved.removeUnavailable);
+router.post('/listings/:id/save', requireRole('STUDENT'), listingId, saved.save);
+router.post(
+  '/listings/:id/unsave',
+  requireRole('STUDENT'),
+  listingId,
+  validate(unsaveBody),
+  saved.unsave,
+);
+
+// Listing photos (A4). The owner adds or removes them while the listing is editable;
+// anyone who may see the listing may load a photo (photo.service.js filters in the
+// query, so everyone else gets 404). Upload order: landlord? → valid id → may this
+// landlord add a photo here? → under the upload limit? → only then read the file into
+// memory (≤ 5 MB) → save.
+const photoId = validate(photoIdParams, { source: 'params' });
+router.post(
+  '/listings/:id/photos',
+  landlord,
+  listingId,
+  photos.checkCanAdd,
+  uploadLimit, // 30 per landlord per hour, before the file is read
+  receiveImageUpload('photo'),
+  photos.create,
+);
+router.post('/listings/:id/photos/:photoId/delete', landlord, photoId, photos.remove);
+router.get('/listings/:id/photos/:photoId', photoId, photos.show);
 
 // The admin review queue: approve, return with a comment, or reject.
 router.get('/admin/listings', adminOnly, listings.queue);

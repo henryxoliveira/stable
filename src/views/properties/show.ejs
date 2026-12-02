@@ -42,6 +42,7 @@
           <% u.floorPlans.forEach((f) => { %>
             <li><%= f.name %><% if (f.squareFeet) { %> · <%= f.squareFeet.toLocaleString('en-US') %> sq ft<% } %>
               <% if (f.notes) { %><span class="muted">· <%= f.notes %></span><% } %>
+              <% if (f.imageKey) { %>· <a href="/floor-plans/<%= f.id %>/image">Image</a><% } %>
               <% if (isOwner) { %>· <a href="/floor-plans/<%= f.id %>/edit">Edit</a><% } %></li>
           <% }) %>
         </ul>

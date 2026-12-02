@@ -7,6 +7,8 @@
  */
 import * as listings from '../services/listing.service.js';
 import { STATE_LABELS } from '../services/listing.workflow.js';
+import { MAX_PHOTOS_PER_LISTING } from '../services/photo.service.js';
+import { savedIds } from '../services/savedListing.service.js';
 import { HttpError } from '../utils/httpError.js';
 import { formatCents } from '../utils/money.js';
 import { wantsJson } from '../utils/request.js';
@@ -20,24 +22,108 @@ const formErrors = (err) => ({ ...(err.details ?? {}), _form: err.message });
 
 // --- lists -------------------------------------------------------------------
 
+/** The filters a student asked for (already checked by zod); nobody else has any. */
+const filtersOf = (req) => {
+  if (req.user.role !== 'STUDENT') return {};
+  const { maxRentCents, maxMiles, minBeds } = req.valid ?? {};
+  return { maxRentCents, maxMiles, minBeds };
+};
+
+const FILTER_FIELDS = ['maxRent', 'maxMiles', 'minBeds'];
+
+/**
+ * The filled-in filter boxes as a query string ("?maxMiles=1.5&minBeds=2", or ""),
+ * so the list and the map can link to each other and keep the same filters.
+ * @param {Record<string, unknown>} values  what was typed (the request's query string)
+ */
+function filterQueryString(values) {
+  const params = new URLSearchParams();
+  for (const field of FILTER_FIELDS) {
+    const value = values[field];
+    if (typeof value === 'string' && value.trim() !== '') params.set(field, value.trim());
+  }
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
+/** The student's list of listings with its filter form. */
+async function renderBrowse(req, res, { status = 200, errors = {}, values = req.query } = {}) {
+  // With a bad filter nothing is listed: the person fixes the box first.
+  const hasErrors = Object.keys(errors).length > 0;
+  const [list, total, saved, withoutLocation] = await Promise.all([
+    hasErrors ? [] : listings.listForViewer(req.user, filtersOf(req)),
+    listings.countBrowsable(req.user),
+    savedIds(req.user),
+    hasErrors ? 0 : listings.countWithoutLocation(req.user, filtersOf(req)),
+  ]);
+  const filterQuery = filterQueryString(values);
+  res.status(status).render('listings/browse', {
+    listings: list,
+    savedIds: saved, // a Set of listing ids, for the "Saved" mark on each card
+    total,
+    withoutLocation,
+    filtered: filterQuery !== '',
+    filterQuery,
+    errors,
+    values,
+    ...viewHelpers,
+  });
+}
+
+/**
+ * GET /map (students). The page itself has no listings in it: /js/map.js asks
+ * GET /api/map/listings (with the same filters) and draws the pins. With a bad
+ * filter the page shows the message and asks for nothing.
+ */
+function renderMap(req, res, { status = 200, errors = {} } = {}) {
+  const filterQuery = filterQueryString(req.query);
+  res.status(status).render('listings/map', {
+    feed: Object.keys(errors).length === 0 ? `/api/map/listings${filterQuery}` : null,
+    filtered: filterQuery !== '',
+    filterQuery,
+    errors,
+    values: req.query,
+  });
+}
+export const map = (req, res) => renderMap(req, res);
+export const mapInvalid = (req, res, { errors }) => renderMap(req, res, { status: 400, errors });
+
 /**
  * GET /listings. One address, three audiences: a student browses approved
- * listings, a landlord manages their own, an admin sees them all. The service
- * decides which rows each one gets.
+ * listings (with filters), a landlord manages their own, an admin sees them all.
+ * The service decides which rows each one gets.
  */
 export async function index(req, res) {
+  if (req.user.role === 'STUDENT') return renderBrowse(req, res);
   const list = await listings.listForViewer(req.user);
-  if (req.user.role === 'STUDENT') {
-    return res.render('listings/browse', { listings: list, ...viewHelpers });
-  }
   const unlistedUnits =
     req.user.role === 'LANDLORD' ? await listings.listUnlistedUnits(req.user) : [];
   res.render('listings/index', { listings: list, unlistedUnits, ...viewHelpers });
 }
 
+/**
+ * `validate()` hook for a bad filter on the page. Filters are for students; a
+ * landlord's or an admin's list has none, so for them the query string is ignored.
+ */
+export const browseInvalid = (req, res, { errors }) =>
+  // (validate() hands over the form BODY as `values`; a filter form is a GET, so
+  // renderBrowse reads what was typed from the query string instead.)
+  req.user.role === 'STUDENT' ? renderBrowse(req, res, { status: 400, errors }) : index(req, res);
+
 /** GET /api/listings */
 export async function apiIndex(req, res) {
-  res.json({ listings: await listings.listForViewer(req.user) });
+  const filters = filtersOf(req);
+  const [list, withoutLocation] = await Promise.all([
+    listings.listForViewer(req.user, filters),
+    // Students only: how many the distance filter left out for having no map location.
+    req.user.role === 'STUDENT' ? listings.countWithoutLocation(req.user, filters) : 0,
+  ]);
+  res.json({ listings: list, withoutLocation });
+}
+
+/** GET /api/map/listings: the pins for the map page (students only). */
+export async function apiMap(req, res) {
+  res.json(await listings.listForMap(req.user, filtersOf(req)));
 }
 
 /** GET /admin/listings: the review queue and the latest decisions. */
@@ -59,7 +145,18 @@ export async function apiQueue(req, res) {
 /** The listing page. Also shown again (400/409) when a move made from it is refused. */
 async function renderShow(req, res, { status = 200, errors = {}, values = {} } = {}) {
   const listing = await listings.getForViewer(req.user, req.valid.id);
-  res.status(status).render('listings/show', { listing, errors, values, ...viewHelpers });
+  // Students get a Save / Remove button; nobody else has saved listings.
+  const isSaved = req.user.role === 'STUDENT' && (await savedIds(req.user)).has(listing.id);
+  res.status(status).render('listings/show', {
+    listing,
+    isSaved,
+    errors,
+    values,
+    // false when the server has no file store: the page says so instead of showing the form
+    uploadsEnabled: Boolean(req.app.locals.storage),
+    maxPhotos: MAX_PHOTOS_PER_LISTING,
+    ...viewHelpers,
+  });
 }
 
 /** GET /listings/:id */

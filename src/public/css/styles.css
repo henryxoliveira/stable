@@ -261,12 +261,81 @@ a.btn {
 .listing-card .price {
   font-size: 1.1rem;
 }
+/* The filter form above the list of listings (A5). */
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 1rem 1.25rem;
+  align-items: end;
+  margin-bottom: 1rem;
+}
+.filters .filter label {
+  margin-top: 0;
+}
+.filters .actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.filters .actions .btn {
+  margin-top: 0;
+}
+/* The map page (A5). Leaflet needs the map element to have a height. */
+#map {
+  height: min(70vh, 620px);
+  border-radius: var(--radius);
+  border: 1px solid #ddd6c6;
+}
+.map-popup a {
+  font-weight: 600;
+}
+.map-popup p {
+  margin: 0.25rem 0 0;
+}
+/* Listing photos (A4): a thumbnail on each card, and a grid on the listing page. */
+.listing-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: 6px;
+  margin-bottom: 0.75rem;
+}
+.photo-grid {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 0.75rem;
+}
+.photo-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.photo-grid form {
+  margin-top: 0.4rem;
+}
+.floor-plan-image {
+  display: block;
+  max-width: min(100%, 520px);
+  margin-top: 0.5rem;
+  border: 1px solid #ddd6c6;
+  border-radius: 6px;
+}
 .badge.status-approved {
   background: #d9ebe4;
   color: var(--pine-dark);
 }
 .badge.status-submitted,
 .badge.status-changes_requested {
+  background: #fdf3df;
+  color: #6b4a08;
+}
+.badge.saved {
   background: #fdf3df;
   color: #6b4a08;
 }

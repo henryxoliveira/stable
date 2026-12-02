@@ -2,21 +2,30 @@
 <p><a href="/dashboard/student">← Student dashboard</a></p>
 <h1>Listings</h1>
 <p class="muted">Every listing here was reviewed and approved by a Stable admin. Lowest rent first; rent is
-  per month for the whole unit.</p>
+  per month for the whole unit. <a href="/map<%= filterQuery %>">See them on a map</a>, or open
+  <a href="/saved">your saved listings</a>.</p>
 
-<% if (listings.length === 0) { %>
+<%- include('_filters', { action: '/listings', values, errors, filtered }) %>
+<% if (filtered && Object.keys(errors).length === 0) { %>
+  <p class="muted"><%= listings.length %> of <%= total %> <%= total === 1 ? 'listing' : 'listings' %> match.
+    Price per person assumes every bed is taken. Distance is a straight line from campus, and listings
+    without a map location are left out when you filter by distance.</p>
+<% } %>
+<% if (withoutLocation > 0) { %>
+  <p class="muted"><%= withoutLocation %> <%= withoutLocation === 1 ? 'listing has' : 'listings have' %> no map location, so the distance filter leaves <%= withoutLocation === 1 ? 'it' : 'them' %> out.
+    <a href="/listings">Clear the filters</a> to see <%= withoutLocation === 1 ? 'it' : 'them' %>.</p>
+<% } %>
+
+<% if (Object.keys(errors).length > 0) { %>
+  <section class="card"><p class="muted">Fix the filter above to see listings.</p></section>
+<% } else if (listings.length === 0 && filtered) { %>
+  <section class="card"><p class="muted">No listings match these filters. Try a higher price or a longer distance.</p></section>
+<% } else if (listings.length === 0) { %>
   <section class="card"><p class="muted">No listings yet. Check back soon.</p></section>
 <% } else { %>
   <div class="listing-grid">
     <% listings.forEach((listing) => { %>
-      <article class="card listing-card">
-        <h2><a href="/listings/<%= listing.id %>"><%= listing.title %></a></h2>
-        <p class="muted"><%= listing.property.name %> · <%= listing.property.city %></p>
-        <p class="price"><strong><%= formatCents(listing.unit.rentCents) %></strong> per month</p>
-        <p><%- include('_facts', { unit: listing.unit }) %></p>
-        <p class="muted"><span class="nowrap">Available <%= formatDateOnly(listing.availableFrom) %></span> ·
-          <span class="nowrap"><%= listing.leaseMonths %>-month lease</span></p>
-      </article>
+      <%- include('_card', { listing, saved: savedIds.has(listing.id), showRemove: false }) %>
     <% }) %>
   </div>
 <% } %>
