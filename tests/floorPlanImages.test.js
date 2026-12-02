@@ -5,6 +5,8 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
+import { UPLOADS_PER_HOUR } from '../src/middleware/rateLimit.js';
+import { createMemoryStorage } from '../src/services/storage.service.js';
 import { prisma, resetDb } from './helpers/db.js';
 import { app, getCsrfToken, login, postForm } from './helpers/http.js';
 import { MISSING_ID, makeListing, makeUnit, person } from './helpers/applications.js';
@@ -225,6 +227,35 @@ describe('the edit page', () => {
     const after = (await lena.get(`/floor-plans/${id}/edit`)).text;
     expect(after).toContain(`src="${url}"`);
     expect(after).toContain(`action="/floor-plans/${id}/image/delete"`);
+  });
+});
+
+describe('caching and the upload limit (review fixes)', () => {
+  it('the image is sent with no-cache, so a replaced or removed image never shows from the browser cache', async () => {
+    const { lena, id, url } = await cast();
+    await upload(lena, id);
+    const res = await lena.get(url);
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('private, no-cache');
+  });
+
+  it(`floor plan uploads share the ${UPLOADS_PER_HOUR}-per-hour limit with photos`, async () => {
+    const { id } = await cast();
+    const own = createApp({ storage: createMemoryStorage() });
+    const agent = request.agent(own);
+    await login(agent, 'lena@example.com');
+    const token = await getCsrfToken(agent, '/dashboard/landlord');
+    const send = (bytes) =>
+      agent
+        .post(`/floor-plans/${id}/image`)
+        .set('x-csrf-token', token)
+        .set('Accept', 'application/json')
+        .attach('image', bytes, 'plan.jpg');
+    for (let i = 1; i <= UPLOADS_PER_HOUR; i += 1) {
+      expect((await send(HTML_NAMED_JPG)).status, `upload ${i}`).toBe(400);
+    }
+    expect((await send(PNG)).status).toBe(429);
+    expect((await planRow(id)).imageKey).toBeNull();
   });
 });
 

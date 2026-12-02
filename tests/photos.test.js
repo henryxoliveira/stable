@@ -10,6 +10,7 @@ import { createApp } from '../src/app.js';
 import { MAX_PHOTOS_PER_LISTING } from '../src/services/photo.service.js';
 import { createGcsStorage, createMemoryStorage } from '../src/services/storage.service.js';
 import { MAX_IMAGE_BYTES } from '../src/middleware/upload.js';
+import { UPLOADS_PER_HOUR } from '../src/middleware/rateLimit.js';
 import { detectImageType, detectPdf } from '../src/utils/fileType.js';
 import { prisma, resetDb } from './helpers/db.js';
 import { app, getCsrfToken, login, postForm } from './helpers/http.js';
@@ -368,6 +369,61 @@ describe('the listing page', () => {
     expect((await lena.get(`/listings/${id}`)).text).not.toContain(
       `action="/listings/${id}/photos"`,
     );
+  });
+});
+
+describe('upload rate limit', () => {
+  it(`refuses upload ${UPLOADS_PER_HOUR + 1} in an hour with 429, before the file is read`, async () => {
+    const { lena, id } = await cast();
+    // A fresh app, so this test has its own counter. Refused files count too: each one was
+    // still read into memory, and the limit is there to protect memory.
+    const own = createApp({ storage: createMemoryStorage() });
+    const agent = request.agent(own);
+    await login(agent, 'lena@example.com');
+    const token = await getCsrfToken(agent, '/dashboard/landlord');
+    const send = (bytes) =>
+      agent
+        .post(`/listings/${id}/photos`)
+        .set('x-csrf-token', token)
+        .set('Accept', 'application/json')
+        .attach('photo', bytes, 'photo.jpg');
+
+    for (let i = 1; i <= UPLOADS_PER_HOUR; i += 1) {
+      expect((await send(HTML_NAMED_JPG)).status, `upload ${i}`).toBe(400);
+    }
+    const blocked = await send(PNG);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.message).toBe(
+      `You can upload up to ${UPLOADS_PER_HOUR} files per hour. Please try again later.`,
+    );
+    expect(await photosOf(id)).toEqual([]);
+    void lena;
+  });
+
+  it('the limit is per landlord: another landlord can still upload', async () => {
+    const { lena, id } = await cast();
+    const own = createApp({ storage: createMemoryStorage() });
+    const agentFor = async (email) => {
+      const agent = request.agent(own);
+      await login(agent, email);
+      return { agent, token: await getCsrfToken(agent, '/dashboard/landlord') };
+    };
+    const lars = await agentFor('lars@example.com');
+    const lenaAgent = await agentFor('lena@example.com');
+    const send = ({ agent, token }, listingId, bytes = HTML_NAMED_JPG) =>
+      agent
+        .post(`/listings/${listingId}/photos`)
+        .set('x-csrf-token', token)
+        .set('Accept', 'application/json')
+        .attach('photo', bytes, 'photo.jpg');
+    for (let i = 0; i < UPLOADS_PER_HOUR; i += 1) await send(lenaAgent, id);
+    expect((await send(lenaAgent, id, PNG)).status).toBe(429);
+
+    const larsUser = await prisma.user.findUnique({ where: { email: 'lars@example.com' } });
+    const larsUnit = await makeUnit(larsUser.id, { label: '9Z', listed: false });
+    const larsListing = await makeListing(larsUnit.id, { status: 'DRAFT' });
+    expect((await send(lars, larsListing.id, PNG)).status).toBe(201);
+    void lena;
   });
 });
 

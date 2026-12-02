@@ -11,6 +11,10 @@
     Price per person assumes every bed is taken. Distance is a straight line from campus, and listings
     without a map location are left out when you filter by distance.</p>
 <% } %>
+<% if (withoutLocation > 0) { %>
+  <p class="muted"><%= withoutLocation %> <%= withoutLocation === 1 ? 'listing has' : 'listings have' %> no map location, so the distance filter leaves <%= withoutLocation === 1 ? 'it' : 'them' %> out.
+    <a href="/listings">Clear the filters</a> to see <%= withoutLocation === 1 ? 'it' : 'them' %>.</p>
+<% } %>
 
 <% if (Object.keys(errors).length > 0) { %>
   <section class="card"><p class="muted">Fix the filter above to see listings.</p></section>

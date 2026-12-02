@@ -50,16 +50,18 @@ function filterQueryString(values) {
 async function renderBrowse(req, res, { status = 200, errors = {}, values = req.query } = {}) {
   // With a bad filter nothing is listed: the person fixes the box first.
   const hasErrors = Object.keys(errors).length > 0;
-  const [list, total, saved] = await Promise.all([
+  const [list, total, saved, withoutLocation] = await Promise.all([
     hasErrors ? [] : listings.listForViewer(req.user, filtersOf(req)),
     listings.countBrowsable(req.user),
     savedIds(req.user),
+    hasErrors ? 0 : listings.countWithoutLocation(req.user, filtersOf(req)),
   ]);
   const filterQuery = filterQueryString(values);
   res.status(status).render('listings/browse', {
     listings: list,
     savedIds: saved, // a Set of listing ids, for the "Saved" mark on each card
     total,
+    withoutLocation,
     filtered: filterQuery !== '',
     filterQuery,
     errors,
@@ -110,7 +112,13 @@ export const browseInvalid = (req, res, { errors }) =>
 
 /** GET /api/listings */
 export async function apiIndex(req, res) {
-  res.json({ listings: await listings.listForViewer(req.user, filtersOf(req)) });
+  const filters = filtersOf(req);
+  const [list, withoutLocation] = await Promise.all([
+    listings.listForViewer(req.user, filters),
+    // Students only: how many the distance filter left out for having no map location.
+    req.user.role === 'STUDENT' ? listings.countWithoutLocation(req.user, filters) : 0,
+  ]);
+  res.json({ listings: list, withoutLocation });
 }
 
 /** GET /api/map/listings: the pins for the map page (students only). */

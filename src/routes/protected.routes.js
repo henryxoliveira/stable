@@ -50,7 +50,7 @@ import {
 } from '../validation/cost.schemas.js';
 import { leaseIdParams } from '../validation/leaseTerms.schema.js';
 import { receiveImageUpload, receiveLeaseUpload, requirePdf } from '../middleware/upload.js';
-import { leaseSummaryLimit } from '../middleware/rateLimit.js';
+import { leaseSummaryLimit, uploadLimit } from '../middleware/rateLimit.js';
 import {
   MOVE_BODIES,
   applicationIdParams,
@@ -160,12 +160,14 @@ router.post(
 
 // Floor plan images (A4). The owner sets, replaces, or removes one image per floor
 // plan; the owner, admins, and students who may see the unit's listing can load it.
-// Upload order: landlord? → valid id → their floor plan? → only then read the file.
+// Upload order: landlord? → valid id → their floor plan? → under the upload limit? →
+// only then read the file.
 router.post(
   '/floor-plans/:id/image',
   landlord,
   id,
   floorPlanImages.checkCanSet,
+  uploadLimit, // shares the 30-per-hour limit with photos
   receiveImageUpload('image'),
   floorPlanImages.create,
 );
@@ -244,13 +246,15 @@ router.post(
 // Listing photos (A4). The owner adds or removes them while the listing is editable;
 // anyone who may see the listing may load a photo (photo.service.js filters in the
 // query, so everyone else gets 404). Upload order: landlord? → valid id → may this
-// landlord add a photo here? → only then read the file into memory (≤ 5 MB) → save.
+// landlord add a photo here? → under the upload limit? → only then read the file into
+// memory (≤ 5 MB) → save.
 const photoId = validate(photoIdParams, { source: 'params' });
 router.post(
   '/listings/:id/photos',
   landlord,
   listingId,
   photos.checkCanAdd,
+  uploadLimit, // 30 per landlord per hour, before the file is read
   receiveImageUpload('photo'),
   photos.create,
 );

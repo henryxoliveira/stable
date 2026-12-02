@@ -34,6 +34,21 @@ describe('the demo data itself', () => {
     }
   });
 
+  it('no address could be a real home: no house number, and each one says (demo)', () => {
+    for (const p of DEMO_PROPERTIES) {
+      expect(p.address, p.name).toMatch(/\(demo\)$/);
+      expect(p.address, p.name).not.toMatch(/\d/);
+    }
+  });
+
+  it('pins are rounded to about a block (3 decimal places), not placed on one house', () => {
+    for (const p of DEMO_PROPERTIES) {
+      for (const value of [p.latitude, p.longitude]) {
+        expect(Math.round(value * 1000) / 1000, p.name).toBe(value);
+      }
+    }
+  });
+
   it('every unit and listing would pass the same rules as the forms', () => {
     expect(UNIT_COUNT).toBeGreaterThanOrEqual(10);
     for (const p of DEMO_PROPERTIES) {

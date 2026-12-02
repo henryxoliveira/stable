@@ -1,11 +1,14 @@
 /**
  * Demo listings for presentations and local development (roadmap A6).
  *
- * EVERYTHING HERE IS INVENTED by the team: the property names, the street
- * numbers, the prices, and the descriptions. Nothing was copied or scraped from
- * Zillow, Apartments.com, or any other site, and none of it describes a real
- * rental. The coordinates are points within a few miles of Santa Clara
- * University, chosen so the map and the distance filter have something to show.
+ * EVERYTHING HERE IS INVENTED by the team: the property names, the prices, and
+ * the descriptions. Addresses name a real street near campus (so the map makes
+ * sense) but have NO house number and end in "(demo)", and the pins are rounded
+ * to about a block, so no demo listing points at a real person's home.
+ * Nothing was copied or scraped from Zillow, Apartments.com, or any other
+ * site, and none of it describes a real rental. The coordinates are points
+ * within a few miles of Santa Clara University, chosen so the map and the
+ * distance filter have something to show.
  *
  * Money is in integer cents, like everywhere else in the app.
  * `scripts/seed-demo.js` reads this file; tests check it against the form rules.
@@ -34,11 +37,11 @@ const unit = (
 export const DEMO_PROPERTIES = [
   {
     name: 'Mission Oak House',
-    address: '1418 Franklin St',
+    address: 'Franklin St (demo)',
     city: 'Santa Clara',
     postalCode: '95050',
-    latitude: 37.3521,
-    longitude: -121.9442,
+    latitude: 37.352,
+    longitude: -121.944,
     description:
       'A two-storey house with a shared yard, a short walk from campus. (Demo property.)',
     units: [
@@ -60,11 +63,11 @@ export const DEMO_PROPERTIES = [
   },
   {
     name: 'Bellomy Court',
-    address: '915 Bellomy St',
+    address: 'Bellomy St (demo)',
     city: 'Santa Clara',
     postalCode: '95050',
-    latitude: 37.3462,
-    longitude: -121.9475,
+    latitude: 37.346,
+    longitude: -121.948,
     description: 'A small two-building apartment court around a shared patio. (Demo property.)',
     units: [
       unit(
@@ -100,11 +103,11 @@ export const DEMO_PROPERTIES = [
   },
   {
     name: 'The Alviso Lofts',
-    address: '2260 Alviso St',
+    address: 'Alviso St (demo)',
     city: 'Santa Clara',
     postalCode: '95050',
-    latitude: 37.3558,
-    longitude: -121.9365,
+    latitude: 37.356,
+    longitude: -121.936,
     description: 'Converted lofts with high ceilings above a row of shops. (Demo property.)',
     units: [
       unit(
@@ -139,11 +142,11 @@ export const DEMO_PROPERTIES = [
   },
   {
     name: 'Park Avenue Flats',
-    address: '702 Park Ave',
+    address: 'Park Ave (demo)',
     city: 'San Jose',
     postalCode: '95126',
-    latitude: 37.3441,
-    longitude: -121.9318,
+    latitude: 37.344,
+    longitude: -121.932,
     description:
       'A three-storey building with an elevator and a shared roof deck. (Demo property.)',
     units: [
@@ -165,11 +168,11 @@ export const DEMO_PROPERTIES = [
   },
   {
     name: 'Scott Boulevard Cottages',
-    address: '3105 Scott Blvd',
+    address: 'Scott Blvd (demo)',
     city: 'Santa Clara',
     postalCode: '95054',
-    latitude: 37.3605,
-    longitude: -121.9501,
+    latitude: 37.361,
+    longitude: -121.95,
     description: 'Four small cottages behind a shared garden. (Demo property.)',
     units: [
       unit(
@@ -191,11 +194,11 @@ export const DEMO_PROPERTIES = [
   },
   {
     name: 'Guadalupe Row',
-    address: '455 Hedding St',
+    address: 'Hedding St (demo)',
     city: 'San Jose',
     postalCode: '95110',
-    latitude: 37.3389,
-    longitude: -121.9226,
+    latitude: 37.339,
+    longitude: -121.923,
     description: 'A row of townhouses near the river trail. (Demo property.)',
     units: [
       unit(
@@ -216,11 +219,11 @@ export const DEMO_PROPERTIES = [
   },
   {
     name: 'Diridon Yard Apartments',
-    address: '88 Montgomery St',
+    address: 'Montgomery St (demo)',
     city: 'San Jose',
     postalCode: '95110',
-    latitude: 37.3322,
-    longitude: -121.9105,
+    latitude: 37.332,
+    longitude: -121.91,
     description: 'A newer building next to the train station. (Demo property.)',
     units: [
       unit(
@@ -256,11 +259,11 @@ export const DEMO_PROPERTIES = [
   },
   {
     name: 'Agnew Park Duplex',
-    address: '4020 Agnew Rd',
+    address: 'Agnew Rd (demo)',
     city: 'Santa Clara',
     postalCode: '95054',
-    latitude: 37.3712,
-    longitude: -121.9634,
+    latitude: 37.371,
+    longitude: -121.963,
     description: 'A duplex on a residential street, farther out but cheaper. (Demo property.)',
     units: [
       unit(

@@ -1,6 +1,7 @@
 /**
- * Brute-force protection for login and registration.
- * NOTE: the counter is in memory per Cloud Run instance (see README "Known limitations").
+ * Rate limits: brute-force protection for login and registration, cost protection
+ * for AI lease summaries, and memory protection for file uploads.
+ * NOTE: every counter here is in memory per Cloud Run instance (see README "Known limitations").
  */
 import { rateLimit } from 'express-rate-limit';
 import { config } from '../config/env.js';
@@ -53,4 +54,38 @@ export function createLeaseSummaryLimiter() {
 /** Route middleware that uses this app's own limiter (see createApp). */
 export function leaseSummaryLimit(req, res, next) {
   return req.app.locals.leaseSummaryLimiter(req, res, next);
+}
+
+/** File uploads (photos, floor plan images) allowed per user per hour. */
+export const UPLOADS_PER_HOUR = 30;
+
+/**
+ * Rate limit for image uploads: 30 per user per hour, counted by USER id. Each
+ * upload is read into memory (up to 5 MB) before it is checked, so this stops one
+ * landlord (or a stolen landlord session) from tying up memory on our small Cloud
+ * Run instances. It is mounted BEFORE the upload is read, and every request that
+ * reaches it counts, including files that are then refused: those were read too.
+ * createApp() makes one per app (tests get a fresh counter); routes use `uploadLimit`.
+ */
+export function createUploadLimiter() {
+  return rateLimit({
+    windowMs: 60 * 60 * 1000, // 1 hour
+    limit: UPLOADS_PER_HOUR,
+    keyGenerator: (req) => `user:${req.user.id}`,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (req, res, next) =>
+      next(
+        new HttpError(
+          429,
+          'RATE_LIMITED',
+          `You can upload up to ${UPLOADS_PER_HOUR} files per hour. Please try again later.`,
+        ),
+      ),
+  });
+}
+
+/** Route middleware that uses this app's own upload limiter (see createApp). */
+export function uploadLimit(req, res, next) {
+  return req.app.locals.uploadLimiter(req, res, next);
 }
