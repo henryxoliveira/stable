@@ -261,6 +261,22 @@ a.btn {
 .listing-card .price {
   font-size: 1.1rem;
 }
+/* The filter form above the list of listings (A5). */
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 1rem 1.25rem;
+  align-items: end;
+  margin-bottom: 1rem;
+}
+.filters .filter label {
+  margin-top: 0;
+}
+.filters .actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
 /* Listing photos (A4): a thumbnail on each card, and a grid on the listing page. */
 .listing-thumb {
   display: block;

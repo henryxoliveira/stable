@@ -26,6 +26,7 @@ import { validate } from '../middleware/validate.js';
 import { z } from 'zod';
 import {
   MOVE_BODIES as LISTING_MOVE_BODIES,
+  browseQuery,
   listingIdParams,
   listingSchema,
   photoIdParams,
@@ -180,6 +181,7 @@ router.get('/floor-plans/:id/image', id, floorPlanImages.show);
 // (Student subleases, B6 part 2, will open the landlord routes to students.)
 const listingId = validate(listingIdParams, { source: 'params' });
 const listingForm = (view) => validate(listingSchema, { view });
+const browseFilters = validate(browseQuery, { source: 'query' });
 /** The middleware for one move: who may call it, then ids, then the body, then the handler. */
 const listingMove = (slug, ...guards) => [
   ...guards,
@@ -189,8 +191,15 @@ const listingMove = (slug, ...guards) => [
 ];
 
 // Every role may open the list and a listing; the service filters what each one gets.
-router.get('/listings', listings.index);
-router.get('/api/listings', listings.apiIndex);
+// Students can narrow the list (price per person, people it fits, miles from SCU).
+router.get(
+  '/listings',
+  validate(browseQuery, { source: 'query', view: listings.browseInvalid }),
+  listings.index,
+);
+router.get('/api/listings', browseFilters, listings.apiIndex);
+// The map's pins: the same rows and filters as the list, for students.
+router.get('/api/map/listings', requireRole('STUDENT'), browseFilters, listings.apiMap);
 router.get('/listings/:id', listingId, listings.show);
 router.get('/api/listings/:id', listingId, listings.apiShow);
 

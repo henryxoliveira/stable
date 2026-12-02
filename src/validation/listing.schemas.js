@@ -3,6 +3,7 @@
  * are not here (see listing.workflow.js); this only checks the shape of input.
  */
 import { z } from 'zod';
+import { parseDollarsToCents } from '../utils/money.js';
 import { isRealIsoDate } from '../utils/time.js';
 
 export const MAX_TITLE = 80;
@@ -90,3 +91,51 @@ export const MOVE_BODIES = {
   'request-changes': z.object({ comment: requiredComment }),
   reject: z.object({ comment: optionalComment }),
 };
+
+// --- browsing (A5) -------------------------------------------------------------
+
+export const MAX_MILES = 50;
+/** The most people a unit can fit (same as a unit's beds and a roommate group). */
+export const MAX_BEDS = 16;
+
+/** An empty box in the filter form arrives as "": that means "no filter". */
+const blankToUndefined = (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+
+/** Dollars typed by a person ("1200", "$1,200.50") → integer cents, with the money parser's messages. */
+const dollars = z.string().transform((value, ctx) => {
+  const result = parseDollarsToCents(value);
+  if (result.error) {
+    ctx.addIssue({ code: 'custom', message: result.error });
+    return z.NEVER;
+  }
+  return result.cents;
+});
+
+/**
+ * The filters on the list of listings and on the map (all optional):
+ *   maxRent   the most ONE person would pay per month, in dollars → `maxRentCents`
+ *   maxMiles  straight-line distance from SCU, 0.1 to 50
+ *   minBeds   how many people the place must fit, 1 to 16
+ */
+export const browseQuery = z
+  .object({
+    maxRent: z.preprocess(blankToUndefined, dollars.optional()),
+    maxMiles: z.preprocess(
+      blankToUndefined,
+      z.coerce
+        .number({ error: 'Distance must be a number.' })
+        .min(0.1, { error: 'Distance must be at least 0.1 miles.' })
+        .max(MAX_MILES, { error: `Distance must be at most ${MAX_MILES} miles.` })
+        .optional(),
+    ),
+    minBeds: z.preprocess(
+      blankToUndefined,
+      z.coerce
+        .number({ error: 'People must be a number.' })
+        .int({ error: 'People must be a whole number.' })
+        .min(1, { error: 'People must be at least 1.' })
+        .max(MAX_BEDS, { error: `People must be at most ${MAX_BEDS}.` })
+        .optional(),
+    ),
+  })
+  .transform(({ maxRent, ...rest }) => ({ ...rest, maxRentCents: maxRent }));
