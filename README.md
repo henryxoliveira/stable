@@ -242,6 +242,9 @@ same moves. If you change the diagram, the test fails until the code matches (an
   the distance.
   - The page itself contains no listings. A small script (`src/public/js/map.js`) asks
     `GET /api/map/listings` and draws what the server returns, so the map can't show anything the list wouldn't.
+  - A listing whose property has no map location can't get a pin. The feed returns how many matching listings
+    that is (`unmappedCount`), and the page says "3 listings on the map. 2 more have no map location (see the
+    list)", so the map and the list don't look like they disagree.
   - Leaflet 1.9.4 is copied into the repo (`src/public/vendor/leaflet/`, with its license and the checksum of
     the package it came from) and not loaded from a CDN. That keeps the Content Security Policy at
     `script-src 'self'`. The only thing loosened is `img-src`, which also allows `https://tile.openstreetmap.org`
@@ -1240,6 +1243,7 @@ browser with its own cookies.
 | 245 | Student dashboard and list of listings link to the map | S | links present; the list's link keeps its filters | ✅ pass (automated) |
 | 246 | Security headers on the map page | S | images also allowed from OpenStreetMap's tile server; scripts from this site only; referrer policy still `no-referrer` | ✅ pass (automated) |
 | 247 | Leaflet files and the map script; how the script writes text and asks for tiles | anonymous, unit test | served from this site; no `innerHTML`; tiles sent with the site's origin as Referer | ✅ pass (automated) |
+| 248 | Map data with one located and two unlocated listings; with a distance filter | S, L | one pin and `unmappedCount` 2, which the page reports; 0 with a distance filter (the list leaves them out too) | ✅ pass (automated) |
 
 | #                                                                     | Scenario | Accounts used | Expected | Actual |
 | --------------------------------------------------------------------- | -------- | ------------- | -------- | ------ |

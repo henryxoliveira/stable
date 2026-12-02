@@ -349,27 +349,30 @@ export function countBrowsable(user) {
  * What the map shows a student: one pin per browsable listing whose property
  * has a map location, with the same filters as the list. Built from the same
  * rows as the list, so the map can never show a listing the list would not.
- * @returns {Promise<{ campus: { lat: number, lng: number }, listings: object[] }>}
+ * @returns {Promise<{ campus: { lat: number, lng: number }, listings: object[], unmappedCount: number }>}
  */
 export async function listForMap(user, filters = {}) {
   const rows = await browseRows(user, filters);
-  const listings = rows
-    .filter((row) => row.unit.property.latitude !== null && row.unit.property.longitude !== null)
-    .map((row) => {
-      const view = present(row, 'STUDENT');
-      return {
-        id: view.id,
-        title: view.title,
-        url: `/listings/${view.id}`,
-        lat: row.unit.property.latitude,
-        lng: row.unit.property.longitude,
-        perPersonCents: view.costs.perPersonCents,
-        rentCents: view.unit.rentCents,
-        beds: view.unit.beds,
-        distanceMiles: view.distanceMiles,
-      };
-    });
-  return { campus: { ...SCU_LOCATION }, listings };
+  const hasLocation = (row) =>
+    row.unit.property.latitude !== null && row.unit.property.longitude !== null;
+  // Listings the list shows for these filters but the map can't place. (With a distance
+  // filter the list leaves them out too, so this is then 0.)
+  const unmappedCount = rows.filter((row) => !hasLocation(row)).length;
+  const listings = rows.filter(hasLocation).map((row) => {
+    const view = present(row, 'STUDENT');
+    return {
+      id: view.id,
+      title: view.title,
+      url: `/listings/${view.id}`,
+      lat: row.unit.property.latitude,
+      lng: row.unit.property.longitude,
+      perPersonCents: view.costs.perPersonCents,
+      rentCents: view.unit.rentCents,
+      beds: view.unit.beds,
+      distanceMiles: view.distanceMiles,
+    };
+  });
+  return { campus: { ...SCU_LOCATION }, listings, unmappedCount };
 }
 
 /** One listing, for anyone allowed to see it (404 otherwise). */

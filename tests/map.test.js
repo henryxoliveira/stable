@@ -6,9 +6,9 @@
 import { readFileSync } from 'node:fs';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { resetDb } from './helpers/db.js';
+import { prisma, resetDb } from './helpers/db.js';
 import { app } from './helpers/http.js';
-import { person } from './helpers/applications.js';
+import { makeListing, person } from './helpers/applications.js';
 
 beforeEach(resetDb);
 
@@ -55,6 +55,49 @@ describe('GET /map', () => {
     const anon = await request(app).get('/map');
     expect(anon.status).toBe(302);
     expect(anon.headers.location).toBe('/login');
+  });
+});
+
+describe('listings without a map location (review fix)', () => {
+  it('the map data says how many matching listings have no location, and the script shows it', async () => {
+    const sam = await students();
+    const lena = await person('lena@example.com', 'LANDLORD');
+    const listed = async (title, at = {}) => {
+      const property = await prisma.property.create({
+        data: {
+          ownerId: lena.user.id,
+          name: title,
+          address: '1 Main St',
+          city: 'Santa Clara',
+          postalCode: '95050',
+          ...at,
+        },
+      });
+      const unit = await prisma.unit.create({
+        data: {
+          propertyId: property.id,
+          label: 'A',
+          bedrooms: 1,
+          beds: 2,
+          bathrooms: 1,
+          rentCents: 200000,
+        },
+      });
+      await makeListing(unit.id, { title });
+    };
+    await listed('Located', { latitude: 37.352, longitude: -121.944 });
+    await listed('Unlocated one');
+    await listed('Unlocated two');
+
+    const feed = (await sam.get('/api/map/listings')).body;
+    expect(feed.listings.map((l) => l.title)).toEqual(['Located']);
+    expect(feed.unmappedCount).toBe(2);
+    // With a distance filter the list leaves them out too, so there is nothing to explain.
+    expect((await sam.get('/api/map/listings?maxMiles=5')).body.unmappedCount).toBe(0);
+
+    const source = readFileSync(new URL('../src/public/js/map.js', import.meta.url), 'utf8');
+    expect(source).toContain('unmappedCount');
+    expect(source).toContain('no map location (see the list)');
   });
 });
 

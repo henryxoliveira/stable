@@ -36,7 +36,7 @@
       credentials: 'same-origin',
     });
     if (!response.ok) throw new Error(`The server answered ${response.status}`);
-    const { campus, listings } = await response.json();
+    const { campus, listings, unmappedCount } = await response.json();
 
     const map = L.map(element).setView([campus.lat, campus.lng], 14);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -68,10 +68,16 @@
     }
     if (listings.length > 0) map.fitBounds(points, { padding: [40, 40], maxZoom: 16 });
 
-    status.textContent =
+    const onMap =
       listings.length === 0
-        ? 'No listings with a map location match. The campus is the gold dot.'
-        : `${listings.length} ${listings.length === 1 ? 'listing' : 'listings'} on the map. Click a pin for details. The campus is the gold dot.`;
+        ? 'No listings with a map location match.'
+        : `${listings.length} ${listings.length === 1 ? 'listing' : 'listings'} on the map. Click a pin for details.`;
+    // The list can show more than the map: say so, so the two don't look like they disagree.
+    const unmapped =
+      unmappedCount > 0
+        ? ` ${unmappedCount} more ${unmappedCount === 1 ? 'has' : 'have'} no map location (see the list).`
+        : '';
+    status.textContent = `${onMap}${unmapped} The campus is the gold dot.`;
   }
 
   draw().catch(() => {
