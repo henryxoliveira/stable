@@ -2,7 +2,8 @@
 <p><a href="/dashboard/student">← Student dashboard</a></p>
 <h1>Listings</h1>
 <p class="muted">Every listing here was reviewed and approved by a Stable admin. Lowest rent first; rent is
-  per month for the whole unit. <a href="/map<%= filterQuery %>">See them on a map</a>.</p>
+  per month for the whole unit. <a href="/map<%= filterQuery %>">See them on a map</a>, or open
+  <a href="/saved">your saved listings</a>.</p>
 
 <%- include('_filters', { action: '/listings', values, errors, filtered }) %>
 <% if (filtered && Object.keys(errors).length === 0) { %>
@@ -24,19 +25,7 @@
 <% } else { %>
   <div class="listing-grid">
     <% listings.forEach((listing) => { %>
-      <article class="card listing-card">
-        <% if (listing.photos.length > 0) { %>
-          <a href="/listings/<%= listing.id %>"><img class="listing-thumb" src="<%= listing.photos[0].url %>" alt="" loading="lazy"></a>
-        <% } %>
-        <h2><a href="/listings/<%= listing.id %>"><%= listing.title %></a></h2>
-        <p class="muted"><%= listing.property.name %> · <%= listing.property.city %></p>
-        <p class="price"><strong><%= formatCents(listing.unit.rentCents) %></strong> per month</p>
-        <p class="muted">About <%= formatCents(listing.costs.perPersonCents) %> each with <%= listing.costs.people %>
-          <% if (listing.distanceMiles !== null) { %>· <span class="nowrap"><%= listing.distanceMiles.toFixed(1) %> mi from SCU</span><% } %></p>
-        <p><%- include('_facts', { unit: listing.unit }) %></p>
-        <p class="muted"><span class="nowrap">Available <%= formatDateOnly(listing.availableFrom) %></span> ·
-          <span class="nowrap"><%= listing.leaseMonths %>-month lease</span></p>
-      </article>
+      <%- include('_card', { listing, saved: savedIds.has(listing.id), showRemove: false }) %>
     <% }) %>
   </div>
 <% } %>

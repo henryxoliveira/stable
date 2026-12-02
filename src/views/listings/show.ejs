@@ -149,6 +149,23 @@
 
 <% if (role === 'STUDENT') { %>
   <section class="card">
+    <h2>Save for later</h2>
+    <% if (isSaved) { %>
+      <p>This listing is in <a href="/saved">your saved listings</a>.</p>
+      <form method="post" action="/listings/<%= listing.id %>/unsave">
+        <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+        <button type="submit" class="btn secondary">Remove from saved</button>
+      </form>
+    <% } else { %>
+      <p class="muted">Keep a short list of places to compare or show your roommates.</p>
+      <form method="post" action="/listings/<%= listing.id %>/save">
+        <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+        <button type="submit" class="btn secondary">Save this listing</button>
+      </form>
+    <% } %>
+  </section>
+
+  <section class="card">
     <h2>Apply</h2>
     <% if (listing.viewer.canApply) { %>
       <p>Roommate groups apply together. Your group needs to fit the unit (up to <%= unit.beds %>

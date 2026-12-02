@@ -74,7 +74,7 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 | Application documents (same storage)                                                            | ⬜     |
 | Interactive map (Leaflet + OpenStreetMap): a pin per listing with price per person and distance | ✅     |
 | Search filters: price per person, people it fits, distance to campus (haversine)                | ✅     |
-| Saved listings                                                                                  | ⬜     |
+| Saved listings (a student's own short list)                                                     | ✅     |
 | Roommate groups per term (invite by email, accept, decline, transfer, leave, history)           | ✅     |
 | Group application lifecycle, document requests, offers with deadlines                           | ✅     |
 | Offer acceptance with row locking; competing applications auto-closed                           | ✅     |
@@ -253,6 +253,17 @@ same moves. If you change the diagram, the test fails until the code matches (an
   - Text from the server (a listing's title) is put in the popup with `textContent`, never as HTML.
   - OpenStreetMap's tile servers refuse requests with no `Referer`. The site's policy is `no-referrer`, so only
     the tile images opt in to sending the site's address (the origin, never the page path).
+- **Saved listings.** A student can save a listing from its page and finds their saved ones at `/saved`,
+  newest first. The list of listings marks the ones already saved.
+  - Saving is a bookmark, not a permission. A student can only save a listing they may see right now (404
+    otherwise), and the Saved page applies the same visibility filter every time it is read. A saved listing
+    that is archived, or whose landlord is suspended, drops out of the list, and the page says how many are no
+    longer available (without naming them) with a button to remove them (`POST /saved/remove-unavailable`).
+    A listing whose unit was leased stays, marked as leased.
+  - One row per student per listing (the table's primary key), so saving twice, even at the same moment, keeps
+    one row. Removing twice is fine too.
+  - Every query is filtered by the student's own id, so nobody sees or changes someone else's saved listings.
+    Landlords and admins have none (403).
 - **Photos.** The landlord adds up to 8 photos from the listing page (JPEG, PNG, or WebP, at most 5 MB each).
   Like the text, photos can be added or removed only while the listing is a draft or was returned, so an admin
   reviews exactly what students will see. The first photo is the thumbnail on the list of listings.
@@ -274,18 +285,19 @@ same moves. If you change the diagram, the test fails until the code matches (an
   - In tests and local development the files are kept in memory (`createApp({ storage })`, the same idea as the
     fake AI client). In production without `GCS_BUCKET`, uploads are turned off (503) and the page says so.
 
-| Route (each also answers JSON under `/api/…`)                                    | Who                            | What                                      |
-| -------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------- |
-| `GET /listings`, `GET /listings/:id`                                             | anyone logged in               | The list and one listing, by role         |
-| `GET /units/:id/listings/new`, `POST /units/:id/listings`                        | the unit's landlord            | Create a draft                            |
-| `GET /listings/:id/edit`, `POST /listings/:id`                                   | the listing's landlord         | Edit a draft or a returned listing        |
-| `POST /listings/:id/submit`                                                      | its landlord, if ACTIVE        | Submit (or resubmit) for review           |
-| `POST /listings/:id/archive`                                                     | its landlord, or an admin      | Archive an approved listing               |
-| `POST /listings/:id/photos`, `POST /listings/:id/photos/:photoId/delete`         | its landlord, while editable   | Add or remove a photo                     |
-| `GET /listings/:id/photos/:photoId`                                              | anyone who may see the listing | The image itself                          |
-| `GET /listings?maxRent=&minBeds=&maxMiles=`, `GET /map`, `GET /api/map/listings` | student                        | The filtered list; the map page; its pins |
-| `GET /admin/listings`                                                            | admin                          | The review queue and recent decisions     |
-| `POST /admin/listings/:id/approve`, `…/request-changes`, `…/reject`              | admin                          | Decide a submitted listing                |
+| Route (each also answers JSON under `/api/…`)                                    | Who                            | What                                       |
+| -------------------------------------------------------------------------------- | ------------------------------ | ------------------------------------------ |
+| `GET /listings`, `GET /listings/:id`                                             | anyone logged in               | The list and one listing, by role          |
+| `GET /units/:id/listings/new`, `POST /units/:id/listings`                        | the unit's landlord            | Create a draft                             |
+| `GET /listings/:id/edit`, `POST /listings/:id`                                   | the listing's landlord         | Edit a draft or a returned listing         |
+| `POST /listings/:id/submit`                                                      | its landlord, if ACTIVE        | Submit (or resubmit) for review            |
+| `POST /listings/:id/archive`                                                     | its landlord, or an admin      | Archive an approved listing                |
+| `POST /listings/:id/photos`, `POST /listings/:id/photos/:photoId/delete`         | its landlord, while editable   | Add or remove a photo                      |
+| `GET /listings/:id/photos/:photoId`                                              | anyone who may see the listing | The image itself                           |
+| `GET /listings?maxRent=&minBeds=&maxMiles=`, `GET /map`, `GET /api/map/listings` | student                        | The filtered list; the map page; its pins  |
+| `GET /saved`, `POST /listings/:id/save`, `POST /listings/:id/unsave`             | student                        | Their saved listings; save one; remove one |
+| `GET /admin/listings`                                                            | admin                          | The review queue and recent decisions      |
+| `POST /admin/listings/:id/approve`, `…/request-changes`, `…/reject`              | admin                          | Decide a submitted listing                 |
 
 Code: `src/services/listing.workflow.js`, `src/services/listing.service.js`,
 `src/controllers/listings.controller.js`, `src/validation/listing.schemas.js`, views in `src/views/listings/`
@@ -694,7 +706,7 @@ button). Only students reach this route; landlords and admins get 403.
 **Implemented now** (`prisma/schema.prisma`, migrations `20261102000000_init`, `20261110030323_roommate_groups`,
 `20261124073118_cost_estimates`, `20261125024115_admin_account_decisions`, `20261125025154_properties_units_floor_plans`,
 `20261125074417_lease_summaries`, `20261126065226_applications`, `20261126075425_application_closed`,
-`20261126180000_notifications`, `20261127060839_listings`, `20261201034828_listing_photos`, and `20261201035622_floor_plan_images`):
+`20261126180000_notifications`, `20261127060839_listings`, `20261201034828_listing_photos`, `20261201035622_floor_plan_images`, and `20261201041922_saved_listings`):
 
 | Table            | Columns                                                                                                                                                                          | Notes                                    |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
@@ -803,6 +815,8 @@ erDiagram
     listings ||--o{ listing_events : "history"
     users ||--o{ listing_events : "made the move"
     listings ||--o{ listing_photos : "shown with"
+    users ||--o{ saved_listings : saves
+    listings ||--o{ saved_listings : "saved as"
 ```
 
 **Listing photos** (migration `20261201034828_listing_photos`):
@@ -813,6 +827,10 @@ erDiagram
 
 `position` is the upload order within the listing. The database refuses a photo over 5 MB (or empty), a
 `content_type` other than `image/jpeg`, `image/png`, or `image/webp`, and a negative position.
+
+**Saved listings** (migration `20261201041922_saved_listings`): `saved_listings` has `user_id` → users,
+`listing_id` → listings, and `created_at`. The primary key is the pair, so a student can save a listing once.
+If a user is deleted, their saved rows are deleted too.
 
 A floor plan's image is two columns on `floor_plans` (migration `20261201035622_floor_plan_images`): `image_key`
 (where the file is) and `image_type`. The database refuses one without the other, and any type but those three.
@@ -830,8 +848,6 @@ If a user is deleted, their lease summaries are deleted too. Money inside `terms
 
 ```mermaid
 erDiagram
-    users ||--o{ saved_listings : saves
-    listings ||--o{ saved_listings : "saved as"
     applications ||--o{ application_documents : has
 ```
 
@@ -1282,10 +1298,19 @@ browser with its own cookies.
 | 254 | `seed:demo` next to another landlord's property with the same name | script, L | their property is untouched and gets no units | ✅ pass (automated) |
 | 255 | Demo landlord login with and without a password; a second run with a new password; a short password | script | can log in only with the first password given; never reset; a short one is refused | ✅ pass (automated) |
 | 256 | Student browses after `seed:demo` | S | all 11 in the list with distances under 3 mi, all 11 as map pins, and the distance filter finds some | ✅ pass (automated) |
+| 257 | Student saves a listing, sees it under Saved and marked in the list, then removes it | S, L | saved, shown, and marked once; the listing page switches between Save and Remove; removed | ✅ pass (automated) |
+| 258 | Save two listings; JSON clients | S, L | newest save first; `{ saved: true }` / `{ saved: false }` | ✅ pass (automated) |
+| 259 | Save the same listing three times at the same moment; remove it twice | S, L | all succeed; exactly one row; then none | ✅ pass (automated) |
+| 260 | Save a draft, a missing listing, a malformed id | S, L | 404 / 404 / 400; nothing saved | ✅ pass (automated) |
+| 261 | A saved listing is archived; its landlord is suspended, then active again | S, L | gone from Saved and can't be saved again; hidden, then back | ✅ pass (automated) |
+| 262 | A saved listing's unit is leased | S, L | still in Saved, marked as leased | ✅ pass (automated) |
+| 263 | Another student looks for the first student's saved listings | S, S2, L | sees none; their own remove doesn't touch the other's | ✅ pass (automated) |
+| 264 | Landlord and admin use the saved-listing routes; logged-out visitor; no CSRF token | L, admin, anonymous, S | 403 everywhere and no Save button; 302 → `/login` (JSON: 401); 403 and nothing saved | ✅ pass (automated) |
+| 265 | A saved listing is archived: the Saved page, then "remove them"; another student with the same saves; a landlord and an admin | S, S2, L, admin | "1 saved listing is no longer available" without its title; removing clears only that student's row; 403 for landlord and admin | ✅ pass (automated) |
 
 | #                                                                     | Scenario | Accounts used | Expected | Actual |
 | --------------------------------------------------------------------- | -------- | ------------- | -------- | ------ |
-| Latest run (local, 2026-11-30): **580 tests, 26 files, all passing.** |
+| Latest run (local, 2026-11-30): **591 tests, 27 files, all passing.** |
 
 ## Security review
 
@@ -1440,4 +1465,4 @@ the application state machine, offers, and the cost calculator.
 | ✅ A3. Listing state machine + admin review queue with comments                     | ✅ B3. Application schema + state machine + `application_events`                     |
 | A4. GCS uploads: ✅ listing photos, floor plan images · next: application documents | ✅ B4. Landlord review actions (document upload comes with A4)                       |
 | ✅ A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters   | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
-| A6. ✅ seeded demo listings (`seed:demo`) · next: saved listings                    | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |
+| ✅ A6. Seeded demo listings (`seed:demo`) + saved listings                          | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |

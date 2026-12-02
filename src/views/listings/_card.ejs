@@ -1,0 +1,27 @@
+<%#
+  One listing as a card, for the list of listings and the Saved page.
+  Needs: listing, saved (true shows a "Saved" mark), showRemove (true adds a
+  "Remove" button that returns to the Saved page).
+%>
+<article class="card listing-card">
+  <% if (listing.photos.length > 0) { %>
+    <a href="/listings/<%= listing.id %>"><img class="listing-thumb" src="<%= listing.photos[0].url %>" alt="" loading="lazy"></a>
+  <% } %>
+  <h2><a href="/listings/<%= listing.id %>"><%= listing.title %></a>
+    <% if (saved && !showRemove) { %><span class="badge saved">Saved</span><% } %></h2>
+  <p class="muted"><%= listing.property.name %> · <%= listing.property.city %></p>
+  <p class="price"><strong><%= formatCents(listing.unit.rentCents) %></strong> per month</p>
+  <p class="muted">About <%= formatCents(listing.costs.perPersonCents) %> each with <%= listing.costs.people %>, utilities and parking included
+    <% if (listing.distanceMiles !== null) { %>· <span class="nowrap"><%= listing.distanceMiles.toFixed(1) %> mi from SCU</span><% } %></p>
+  <p><%- include('_facts', { unit: listing.unit }) %></p>
+  <p class="muted"><span class="nowrap">Available <%= formatDateOnly(listing.availableFrom) %></span> ·
+    <span class="nowrap"><%= listing.leaseMonths %>-month lease</span></p>
+  <% if (listing.unit.status === 'LEASED') { %><p class="muted">This unit has been leased, so it isn't taking applications.</p><% } %>
+  <% if (showRemove) { %>
+    <form method="post" action="/listings/<%= listing.id %>/unsave">
+      <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+      <input type="hidden" name="from" value="saved">
+      <button type="submit" class="btn small secondary">Remove from saved</button>
+    </form>
+  <% } %>
+</article>

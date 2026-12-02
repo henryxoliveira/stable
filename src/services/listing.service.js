@@ -375,6 +375,24 @@ export async function listForMap(user, filters = {}) {
   return { campus: { ...SCU_LOCATION }, listings, unmappedCount };
 }
 
+/**
+ * The listings with these ids that `user` may see, in the order the ids were
+ * given (used by the Saved page). Ids the user may not see are simply left out.
+ * @param {string[]} ids
+ */
+export async function listByIdsForViewer(user, ids) {
+  if (ids.length === 0) return [];
+  const isStudent = user.role === 'STUDENT';
+  const listings = await prisma.listing.findMany({
+    where: { id: { in: ids }, ...visibleTo(user) },
+    include: { ...DETAIL_INCLUDE, ...(isStudent ? {} : EVENTS_INCLUDE) },
+  });
+  const byId = new Map(listings.map((listing) => [listing.id, listing]));
+  return ids
+    .filter((id) => byId.has(id))
+    .map((id) => present(byId.get(id), viewerRole(user, byId.get(id))));
+}
+
 /** One listing, for anyone allowed to see it (404 otherwise). */
 export async function getForViewer(user, id) {
   const isStudent = user.role === 'STUDENT';
