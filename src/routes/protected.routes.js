@@ -50,7 +50,7 @@ import {
 } from '../validation/cost.schemas.js';
 import { leaseIdParams } from '../validation/leaseTerms.schema.js';
 import { receiveImageUpload, receiveLeaseUpload, requirePdf } from '../middleware/upload.js';
-import { leaseSummaryLimit, uploadLimit } from '../middleware/rateLimit.js';
+import { leaseDailyCap, leaseSummaryLimit, uploadLimit } from '../middleware/rateLimit.js';
 import {
   MOVE_BODIES,
   applicationIdParams,
@@ -349,9 +349,10 @@ router.post('/costs/:id/delete', student, estimateId, costs.remove);
 
 // AI lease summaries. Students only; each student sees only their own summaries
 // (the service filters by user id, so anyone else's is a 404). Upload order:
-// AI on? → per-student rate limit (before reading the file, so over-limit requests
-// never buffer 5 MB) → read the file into memory (≤ 5 MB) → really a PDF? → AI.
-// Only uploads that pass the PDF check stay counted (see rateLimit.js).
+// AI on? → per-student and per-IP rate limits → site-wide daily cap (counted in the
+// database) → read the file into memory (≤ 5 MB) → really a PDF? → AI. The limits run
+// before the file is read, so over-limit requests never buffer 5 MB. Only uploads that
+// pass the PDF check stay counted (see rateLimit.js).
 const leaseId = validate(leaseIdParams, { source: 'params' });
 
 router.get('/leases', student, leases.index);
@@ -360,6 +361,7 @@ router.post(
   student,
   leases.requireAiEnabled,
   leaseSummaryLimit,
+  leaseDailyCap,
   receiveLeaseUpload,
   requirePdf,
   leases.create,

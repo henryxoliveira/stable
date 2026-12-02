@@ -14,13 +14,36 @@ import { wantsJson } from '../utils/request.js';
 const PUBLIC_USER_FIELDS = { id: true, email: true, role: true, status: true, createdAt: true };
 
 /**
+ * Absolute session lifetime: 30 days after login, even if the session is used every
+ * day. The cookie's 7-day expiry is "rolling" (each request extends it), so without
+ * this a stolen cookie that keeps being used would work forever.
+ */
+export const SESSION_ABSOLUTE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * True if a logged-in session is too old. A session without `loginAt` (made before
+ * this rule existed) counts as too old, so the user simply logs in again once.
+ */
+function sessionTooOld(session, now = Date.now()) {
+  const loginAt = session.loginAt;
+  return typeof loginAt !== 'number' || now - loginAt > SESSION_ABSOLUTE_LIFETIME_MS;
+}
+
+/**
  * Attach `req.user` (or null) for every request. Runs for public pages too so
  * the layout can show "Log out" when someone is logged in.
  */
 export async function loadUser(req, res, next) {
   req.user = null;
   const userId = req.session?.userId;
-  if (userId) {
+  if (userId && sessionTooOld(req.session)) {
+    // Logged in more than 30 days ago: delete that session row and start an empty one
+    // (regenerate, not destroy, so the CSRF check below still has a session to read).
+    // requireLogin then sends them to /login.
+    await new Promise((resolve, reject) =>
+      req.session.regenerate((err) => (err ? reject(err) : resolve())),
+    );
+  } else if (userId) {
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: PUBLIC_USER_FIELDS,
@@ -29,7 +52,11 @@ export async function loadUser(req, res, next) {
       req.user = user;
     } else {
       // User deleted, suspended, or rejected since login: drop the stale session.
-      await new Promise((resolve) => req.session.destroy(resolve));
+      // Regenerate (delete the row, start an empty session) rather than destroy, so the
+      // CSRF check below still has a session: a POST then gets a clean 403, not a 500.
+      await new Promise((resolve, reject) =>
+        req.session.regenerate((err) => (err ? reject(err) : resolve())),
+      );
     }
   }
   res.locals.currentUser = req.user;

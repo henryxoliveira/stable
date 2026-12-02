@@ -10,7 +10,11 @@ import { createApp } from '../src/app.js';
 import { createUser, prisma, resetDb } from './helpers/db.js';
 import { getCsrfToken, login, register } from './helpers/http.js';
 import { GOOD_INPUT, PDF_BYTES, fakeClient, toolReply } from './helpers/leaseFixtures.js';
-import { LEASE_SUMMARIES_PER_HOUR } from '../src/middleware/rateLimit.js';
+import {
+  LEASE_SUMMARIES_PER_DAY,
+  LEASE_SUMMARIES_PER_HOUR,
+  LEASE_SUMMARIES_PER_IP_PER_HOUR,
+} from '../src/middleware/rateLimit.js';
 import { extractLeaseTerms } from '../src/services/leaseAi.service.js';
 import { MAX_LEASE_BYTES } from '../src/middleware/upload.js';
 
@@ -18,9 +22,9 @@ beforeEach(resetDb);
 
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
 
-/** A fresh app (and so a fresh rate-limit counter) with the given AI client. */
-function setup(aiClient = fakeClient()) {
-  const app = createApp({ aiClient });
+/** A fresh app (and so fresh rate-limit counters) with the given AI client. */
+function setup(aiClient = fakeClient(), leaseLimits = undefined) {
+  const app = createApp({ aiClient, leaseLimits });
   return { app, ai: aiClient, agent: () => request.agent(app) };
 }
 
@@ -38,6 +42,17 @@ async function upload(agent, buffer = PDF_BYTES, filename = 'lease.pdf', tokenFr
     .set('x-csrf-token', token)
     .set('Accept', 'application/json')
     .attach('lease', buffer, { filename, contentType: 'application/pdf' });
+}
+
+/** Upload as if from another IP address (trust proxy reads X-Forwarded-For). */
+async function uploadFromIp(agent, ip) {
+  const token = await getCsrfToken(agent, '/leases');
+  return agent
+    .post('/leases')
+    .set('x-csrf-token', token)
+    .set('Accept', 'application/json')
+    .set('X-Forwarded-For', ip)
+    .attach('lease', PDF_BYTES, { filename: 'lease.pdf', contentType: 'application/pdf' });
 }
 
 async function postJson(agent, path, body, tokenFrom = '/costs') {
@@ -531,6 +546,77 @@ describe('rate limit', () => {
     const blocked = await upload(amy, Buffer.from('not a pdf'));
     expect(blocked.status).toBe(429);
     expect(ai.calls).toHaveLength(LEASE_SUMMARIES_PER_HOUR);
+  });
+
+  it(`allows ${LEASE_SUMMARIES_PER_IP_PER_HOUR} summaries per IP per hour across accounts, then 429`, async () => {
+    const { ai, agent } = setup();
+    expect(LEASE_SUMMARIES_PER_IP_PER_HOUR).toBe(2 * LEASE_SUMMARIES_PER_HOUR); // the test's plan
+    // Two students on the same network use up the IP's 10.
+    for (const email of ['amy@scu.edu', 'sam@scu.edu']) {
+      const s = await student(agent, email);
+      for (let i = 1; i <= LEASE_SUMMARIES_PER_HOUR; i += 1) {
+        expect((await upload(s)).status, `${email} upload ${i}`).toBe(201);
+      }
+    }
+    // A third account from the same IP is refused, before the file is read.
+    const tia = await student(agent, 'tia@scu.edu');
+    const blocked = await upload(tia);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.message).toMatch(/from your network/);
+    expect(ai.calls).toHaveLength(LEASE_SUMMARIES_PER_IP_PER_HOUR);
+
+    // The refused try didn't use up Tia's own limit: from another IP she can upload.
+    expect((await uploadFromIp(tia, '203.0.113.9')).status).toBe(201);
+  });
+
+  it('a site-wide daily cap stops summaries for everyone, across users and IPs', async () => {
+    expect(LEASE_SUMMARIES_PER_DAY).toBe(50); // production value; this test uses 3
+    const { ai, agent } = setup(fakeClient(), { perDay: 3 });
+    const amy = await student(agent, 'amy@scu.edu');
+    const sam = await student(agent, 'sam@scu.edu');
+
+    // A rejected file doesn't use up the daily cap.
+    expect((await upload(amy, Buffer.from('nope'))).status).toBe(400);
+    expect((await uploadFromIp(amy, '198.51.100.1')).status).toBe(201);
+    expect((await uploadFromIp(amy, '198.51.100.1')).status).toBe(201);
+    expect((await uploadFromIp(sam, '198.51.100.2')).status).toBe(201);
+
+    // A different student on a different IP is still refused: the cap is global.
+    const blocked = await uploadFromIp(sam, '198.51.100.3');
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.message).toMatch(/today's limit/);
+    expect(ai.calls).toHaveLength(3);
+  });
+
+  it('the daily cap is counted from the database, so a fresh app (a restart) still enforces it', async () => {
+    // 50 summaries saved in the last 24 hours by someone else, as if before a restart.
+    const owner = await createUser({ email: 'old@scu.edu', role: 'STUDENT' });
+    const recent = new Date(Date.now() - 60 * 60 * 1000); // an hour ago
+    await prisma.leaseSummary.createMany({
+      data: Array.from({ length: LEASE_SUMMARIES_PER_DAY }, (_, i) => ({
+        userId: owner.id,
+        originalFilename: `lease-${i}.pdf`,
+        terms: {},
+        flaggedClauses: [],
+        model: 'test',
+        createdAt: recent,
+      })),
+    });
+
+    // A fresh app has empty in-memory counters, so only the database can refuse this.
+    const { ai, agent } = setup();
+    const amy = await student(agent, 'amy@scu.edu');
+    const blocked = await upload(amy);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error).toMatchObject({ code: 'RATE_LIMITED' });
+    expect(blocked.body.error.message).toMatch(/today's limit/);
+    expect(ai.calls).toHaveLength(0);
+
+    // Summaries older than 24 hours don't count: age them and Amy can upload.
+    await prisma.leaseSummary.updateMany({
+      data: { createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) },
+    });
+    expect((await upload(amy)).status).toBe(201);
   });
 });
 

@@ -18,7 +18,11 @@ import publicRoutes from './routes/public.routes.js';
 import protectedRoutes from './routes/protected.routes.js';
 import { createDefaultAiClient } from './services/leaseAi.service.js';
 import { createDefaultStorage } from './services/storage.service.js';
-import { createLeaseSummaryLimiter, createUploadLimiter } from './middleware/rateLimit.js';
+import {
+  LEASE_SUMMARIES_PER_DAY,
+  createLeaseSummaryLimiters,
+  createUploadLimiter,
+} from './middleware/rateLimit.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -32,17 +36,22 @@ const here = path.dirname(fileURLToPath(import.meta.url));
  *   Where uploaded files are kept. Tests pass an in-memory store here. When omitted:
  *   the GCS_BUCKET bucket if set, memory in development and tests, and null in
  *   production without a bucket, which turns uploads off (503).
+ * @param {{ perUser?: number, perIp?: number, perDay?: number }} [options.leaseLimits]
+ *   Smaller AI lease limits for tests. Production uses the defaults in rateLimit.js.
  */
 export function createApp({
   aiClient = createDefaultAiClient(),
   storage = createDefaultStorage(),
+  leaseLimits,
 } = {}) {
   const app = express();
 
   // Per-app (not per-module) so each test app starts with a fresh rate-limit counter.
   app.locals.aiClient = aiClient;
   app.locals.storage = storage;
-  app.locals.leaseSummaryLimiter = createLeaseSummaryLimiter();
+  app.locals.leaseSummaryLimiters = createLeaseSummaryLimiters(leaseLimits);
+  // The daily cap is counted in the database, so only its limit lives on the app.
+  app.locals.leaseDailyLimit = leaseLimits?.perDay ?? LEASE_SUMMARIES_PER_DAY;
   app.locals.uploadLimiter = createUploadLimiter();
 
   // Cloud Run sits behind Google's HTTPS proxy; trust it so secure cookies

@@ -63,8 +63,8 @@ export const receiveImageUpload = (field) =>
 export const looksLikePdf = detectPdf;
 
 /**
- * Require exactly one real PDF. Passing marks the request as counted for the per-user
- * AI limit (see createLeaseSummaryLimiter); refused files are un-counted.
+ * Require exactly one real PDF. Passing marks the request as counted for the
+ * AI limits (see createLeaseSummaryLimiters); refused files are un-counted.
  */
 export function requirePdf(req, res, next) {
   if (!req.file) return next(badRequest('Choose a PDF file to upload.'));

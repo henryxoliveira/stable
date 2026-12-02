@@ -17,14 +17,16 @@ export function showRegister(req, res) {
 }
 
 /**
- * Regenerate the session id, then store the user id. Regenerating prevents
- * session fixation (an attacker planting a known session id before login).
+ * Regenerate the session id, then store the user id and the login time.
+ * Regenerating prevents session fixation (an attacker planting a known session
+ * id before login). loadUser uses `loginAt` to end sessions older than 30 days.
  */
 function startSession(req, userId) {
   return new Promise((resolve, reject) => {
     req.session.regenerate((err) => {
       if (err) return reject(err);
       req.session.userId = userId;
+      req.session.loginAt = Date.now(); // ms since epoch; never extended by activity
       req.session.save((saveErr) => (saveErr ? reject(saveErr) : resolve()));
     });
   });
