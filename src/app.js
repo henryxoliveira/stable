@@ -17,7 +17,8 @@ import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import publicRoutes from './routes/public.routes.js';
 import protectedRoutes from './routes/protected.routes.js';
 import { createDefaultAiClient } from './services/leaseAi.service.js';
-import { createLeaseSummaryLimiter } from './middleware/rateLimit.js';
+import { createDefaultStorage } from './services/storage.service.js';
+import { createLeaseSummaryLimiter, createUploadLimiter } from './middleware/rateLimit.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -27,13 +28,22 @@ const here = path.dirname(fileURLToPath(import.meta.url));
  *   The Claude client for lease summaries. Tests pass a fake here. When omitted,
  *   a real client is made only if ANTHROPIC_API_KEY is set and we are NOT in tests;
  *   otherwise it is null and AI features are turned off.
+ * @param {import('./services/storage.service.js').FileStore | null} [options.storage]
+ *   Where uploaded files are kept. Tests pass an in-memory store here. When omitted:
+ *   the GCS_BUCKET bucket if set, memory in development and tests, and null in
+ *   production without a bucket, which turns uploads off (503).
  */
-export function createApp({ aiClient = createDefaultAiClient() } = {}) {
+export function createApp({
+  aiClient = createDefaultAiClient(),
+  storage = createDefaultStorage(),
+} = {}) {
   const app = express();
 
   // Per-app (not per-module) so each test app starts with a fresh rate-limit counter.
   app.locals.aiClient = aiClient;
+  app.locals.storage = storage;
   app.locals.leaseSummaryLimiter = createLeaseSummaryLimiter();
+  app.locals.uploadLimiter = createUploadLimiter();
 
   // Cloud Run sits behind Google's HTTPS proxy; trust it so secure cookies
   // and req.ip (used by the rate limiter) work correctly.

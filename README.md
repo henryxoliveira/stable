@@ -68,7 +68,8 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 | Landlord: properties, units, floor plans; listings drafted and submitted for review   | ✅     |
 | Admin review queue for listings: approve, return with a comment, or reject            | ✅     |
 | Students browse approved listings (unapproved ones are filtered out in the query)     | ✅     |
-| Floor plan and photo uploads to Google Cloud Storage                                  | ⬜     |
+| Listing photos, stored in Google Cloud Storage (type and size checked)                | ✅     |
+| Floor plan images and application documents (same storage)                            | ⬜     |
 | Interactive map (Leaflet + OpenStreetMap), with price, units, and floor plans per pin | ⬜     |
 | Search filters: price per person, distance to campus (haversine), bedrooms            | ⬜     |
 | Saved listings                                                                        | ⬜     |
@@ -212,20 +213,43 @@ same moves. If you change the diagram, the test fails until the code matches (an
   admins, and each decision notifies the landlord (see Notifications).
 - **Worked out on the page:** the monthly total (rent + utilities + parking), and the most one person pays if
   every bed is taken. That split uses the cost calculator's `splitCents()`, so it is exact to the cent.
+- **Photos.** The landlord adds up to 8 photos from the listing page (JPEG, PNG, or WebP, at most 5 MB each).
+  Like the text, photos can be added or removed only while the listing is a draft or was returned, so an admin
+  reviews exactly what students will see. The first photo is the thumbnail on the list of listings.
+  - _What counts as an image_ is decided from the file's first bytes, never its name or the type the browser
+    sent. A web page renamed `photo.jpg` is refused, and so is SVG (it can carry scripts).
+  - _Where the file goes:_ it is read into memory, checked, and saved to a **private** Google Cloud Storage
+    bucket under a name made of our own ids (`listings/<listing id>/<photo id>`). Nothing is written to the
+    server's disk. The database row and the file are kept in step: if the row can't be saved, the file is removed again.
+  - _Who can load a photo:_ the bucket has no public links. A photo is only sent by the app
+    (`GET /listings/:id/photos/:photoId`), which first runs the same "may this person see this listing?" filter
+    as the listing page. So a photo of a draft or an archived listing is a 404 for students, even with its address.
+  - _Order of checks on upload:_ landlord → the listing is theirs, editable, and has room → under the upload
+    limit → only then is the file read into memory. A request that will be refused never gets 5 MB buffered.
+  - _Upload limit:_ 30 uploads per landlord per hour (`src/middleware/rateLimit.js`), counted before the file is
+    read. Refused files count too, because they were read into memory as well; the limit is there to protect the
+    server's memory from one account sending large files over and over.
+  - The upload form is sent by a small script (`src/public/js/upload-form.js`) that puts the CSRF token in a
+    header, because the token can't be read from a file upload's body before the upload is parsed.
+  - In tests and local development the files are kept in memory (`createApp({ storage })`, the same idea as the
+    fake AI client). In production without `GCS_BUCKET`, uploads are turned off (503) and the page says so.
 
-| Route (each also answers JSON under `/api/…`)                       | Who                       | What                                  |
-| ------------------------------------------------------------------- | ------------------------- | ------------------------------------- |
-| `GET /listings`, `GET /listings/:id`                                | anyone logged in          | The list and one listing, by role     |
-| `GET /units/:id/listings/new`, `POST /units/:id/listings`           | the unit's landlord       | Create a draft                        |
-| `GET /listings/:id/edit`, `POST /listings/:id`                      | the listing's landlord    | Edit a draft or a returned listing    |
-| `POST /listings/:id/submit`                                         | its landlord, if ACTIVE   | Submit (or resubmit) for review       |
-| `POST /listings/:id/archive`                                        | its landlord, or an admin | Archive an approved listing           |
-| `GET /admin/listings`                                               | admin                     | The review queue and recent decisions |
-| `POST /admin/listings/:id/approve`, `…/request-changes`, `…/reject` | admin                     | Decide a submitted listing            |
+| Route (each also answers JSON under `/api/…`)                            | Who                            | What                                  |
+| ------------------------------------------------------------------------ | ------------------------------ | ------------------------------------- |
+| `GET /listings`, `GET /listings/:id`                                     | anyone logged in               | The list and one listing, by role     |
+| `GET /units/:id/listings/new`, `POST /units/:id/listings`                | the unit's landlord            | Create a draft                        |
+| `GET /listings/:id/edit`, `POST /listings/:id`                           | the listing's landlord         | Edit a draft or a returned listing    |
+| `POST /listings/:id/submit`                                              | its landlord, if ACTIVE        | Submit (or resubmit) for review       |
+| `POST /listings/:id/archive`                                             | its landlord, or an admin      | Archive an approved listing           |
+| `POST /listings/:id/photos`, `POST /listings/:id/photos/:photoId/delete` | its landlord, while editable   | Add or remove a photo                 |
+| `GET /listings/:id/photos/:photoId`                                      | anyone who may see the listing | The image itself                      |
+| `GET /admin/listings`                                                    | admin                          | The review queue and recent decisions |
+| `POST /admin/listings/:id/approve`, `…/request-changes`, `…/reject`      | admin                          | Decide a submitted listing            |
 
 Code: `src/services/listing.workflow.js`, `src/services/listing.service.js`,
 `src/controllers/listings.controller.js`, `src/validation/listing.schemas.js`, views in `src/views/listings/`
-and `src/views/admin/listings.ejs`.
+and `src/views/admin/listings.ejs`. Photos: `src/services/photo.service.js`, `src/services/storage.service.js`,
+`src/utils/fileType.js`, `src/middleware/upload.js`, `src/controllers/photos.controller.js`.
 
 ### B. Roommate group
 
@@ -629,7 +653,7 @@ button). Only students reach this route; landlords and admins get 403.
 **Implemented now** (`prisma/schema.prisma`, migrations `20261102000000_init`, `20261110030323_roommate_groups`,
 `20261124073118_cost_estimates`, `20261125024115_admin_account_decisions`, `20261125025154_properties_units_floor_plans`,
 `20261125074417_lease_summaries`, `20261126065226_applications`, `20261126075425_application_closed`,
-`20261126180000_notifications`, and `20261127060839_listings`):
+`20261126180000_notifications`, `20261127060839_listings`, and `20261201034828_listing_photos`):
 
 | Table            | Columns                                                                                                                                                                          | Notes                                    |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
@@ -737,7 +761,17 @@ erDiagram
     units ||--o{ listings : "listed as"
     listings ||--o{ listing_events : "history"
     users ||--o{ listing_events : "made the move"
+    listings ||--o{ listing_photos : "shown with"
 ```
+
+**Listing photos** (migration `20261201034828_listing_photos`):
+
+| Table            | Columns                                                                                                      | Notes                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `listing_photos` | `id`, `listing_id` → listings, `storage_key` (unique), `content_type`, `byte_size`, `position`, `created_at` | The file is in the bucket under `storage_key`; this row says what it is |
+
+`position` is the upload order within the listing. The database refuses a photo over 5 MB (or empty), a
+`content_type` other than `image/jpeg`, `image/png`, or `image/webp`, and a negative position.
 
 **AI lease summaries** (migration `20261125074417_lease_summaries`):
 
@@ -752,7 +786,6 @@ If a user is deleted, their lease summaries are deleted too. Money inside `terms
 
 ```mermaid
 erDiagram
-    listings ||--o{ photos : has
     users ||--o{ saved_listings : saves
     listings ||--o{ saved_listings : "saved as"
     applications ||--o{ application_documents : has
@@ -797,7 +830,7 @@ All variables are read and validated in `src/config/env.js`. The app refuses to 
 | `DATABASE_URL`                   | yes                     | Neon Postgres connection string (with `sslmode=require`)                            | `postgresql://USER:PASSWORD@HOST/stable?sslmode=require`           |
 | `DATABASE_URL_TEST`              | tests only              | **Separate** database for the test suite (it gets truncated)                        | `postgresql://USER:PASSWORD@TEST-HOST/stable_test?sslmode=require` |
 | `SESSION_SECRET`                 | yes (≥32 chars in prod) | Signs session cookies                                                               | `replace-with-at-least-32-random-characters`                       |
-| `GCS_BUCKET`                     | when uploads ship       | Bucket for floor plans and photos                                                   | `your-stable-uploads-bucket`                                       |
+| `GCS_BUCKET`                     | production, for uploads | Private bucket for uploaded photos. Unset in production: uploads are turned off     | `your-stable-uploads-bucket`                                       |
 | `GOOGLE_APPLICATION_CREDENTIALS` | local only              | Path to a service-account key **outside the repo**. Unset on Cloud Run.             | `/absolute/path/outside/repo/key.json`                             |
 | `ADMIN_EMAIL`                    | seed only               | Email for the first admin                                                           | `housing-admin@scu.edu`                                            |
 | `ADMIN_PASSWORD`                 | seed only               | Password for the first admin (≥12 chars)                                            | `replace-with-a-long-unique-password`                              |
@@ -823,7 +856,7 @@ printf '%s' 'a-long-admin-password' | gcloud secrets create ADMIN_PASSWORD --dat
 # the repo, or your shell history. (A trailing newline is fine; the app trims it.)
 gcloud secrets create ANTHROPIC_API_KEY --data-file=-
 
-# 2. Uploads bucket (private; the app serves files through signed URLs or a proxy route)
+# 2. Uploads bucket (private; files are only sent by the app, after it checks who is asking)
 gcloud storage buckets create gs://YOUR_BUCKET --location=REGION --uniform-bucket-level-access
 
 # 3. A service account for the app, with least privilege
@@ -1124,8 +1157,22 @@ browser with its own cookies.
 | 200 | Listing rows written straight into the database                                                               | none             | refused: second live listing, bad lease, blank title, return without a comment, submit without a time                               | ✅ pass (automated)         |
 | 201 | A calendar date shown on a page (`formatDateOnly`)                                                            | unit test        | "Sep 1, 2027", never the day before                                                                                                 | ✅ pass (automated)         |
 | 202 | Approved listing whose unit gets leased (as after an accepted offer)                                          | L, admin         | "My listings", the admin list, and the listing page show an extra "Leased" badge; status stays APPROVED                             | ✅ pass (automated)         |
+| 203 | File type check: JPEG, PNG, WebP by first bytes; HTML, SVG, PDF, GIF, audio, an empty file                    | unit test        | the three image types are recognized; everything else is refused                                                                    | ✅ pass (automated)         |
+| 204 | File store: the in-memory store; the Google Cloud Storage store with a fake bucket                            | unit test        | save, read, remove; a missing file reads as nothing; GCS gets the key, bytes, and type                                              | ✅ pass (automated)         |
+| 205 | Landlord uploads a PNG, a JPEG, and a WebP to a draft listing                                                 | L                | 201; row + stored file under an id-based key; on the page and in the API, in upload order                                           | ✅ pass (automated)         |
+| 206 | Upload an HTML file named `.jpg`, an SVG, a file over 5 MB, or no file                                        | L                | 400 / 400 / 413 / 400; nothing saved or stored (exactly 5 MB is accepted)                                                           | ✅ pass (automated)         |
+| 207 | Ninth photo; two uploads at the same moment for the last place                                                | L                | 409 `TOO_MANY_PHOTOS`; one 201 and one 409, and the refused file is removed from storage                                            | ✅ pass (automated)         |
+| 208 | Add or remove a photo once the listing is submitted, approved, rejected, or archived                          | L                | 409 `LISTING_NOT_EDITABLE`; allowed again after the listing is returned for changes                                                 | ✅ pass (automated)         |
+| 209 | Student loads a photo of a draft, an approved, an archived, and a suspended landlord's listing                | S, L, admin      | 404 / 200 (stored type, `nosniff`, private cache) / 404 / 404; landlord and admin 200                                               | ✅ pass (automated)         |
+| 210 | A photo asked for through another listing; a missing id; a malformed id; the stored file is gone              | S, L             | 404 / 404 / 400 / 404                                                                                                               | ✅ pass (automated)         |
+| 211 | Another landlord uploads, removes, or loads a draft's photo; a student or an admin uploads or removes         | L, L2, S, admin  | 404 everywhere for the other landlord; 403 for the student and admin; nothing changes                                               | ✅ pass (automated)         |
+| 212 | Logged-out visitor loads a photo; an upload without a CSRF token                                              | anonymous, L     | 302 → `/login` (JSON: 401); 403 and nothing saved                                                                                   | ✅ pass (automated)         |
+| 213 | Owner removes a photo, then clicks remove again (a stale page)                                                | L                | row and stored file gone, back to the listing; the second click is a 404                                                            | ✅ pass (automated)         |
+| 214 | Listing page: who gets the upload form and remove buttons                                                     | L, admin         | only the owner of an editable listing; an admin sees the photos but no form                                                         | ✅ pass (automated)         |
+| 215 | Uploads turned off (no file store configured)                                                                 | L                | 503 `UPLOADS_DISABLED`; the page says photo uploads are turned off                                                                  | ✅ pass (automated)         |
+| 216 | 31st upload in an hour by one landlord (the first 30 being refused files); then another landlord              | L, L2            | 429 before the file is read, nothing saved; the other landlord's upload works                                                       | ✅ pass (automated)         |
 
-Latest run (local, 2026-11-30): **507 tests, 20 files, all passing.**
+Latest run (local, 2026-12-01): **533 tests, 21 files, all passing.**
 
 ## Security review
 
@@ -1144,6 +1191,9 @@ only in env vars or Secret Manager; a `.claude/settings.json` deny list so the A
 For the AI lease summary: uploads stay in memory (5 MB, real-PDF check), the lease is sent to the AI as data with
 an instruction to ignore instructions inside it, every AI answer is re-checked with zod before saving, AI output
 is always shown escaped, and summaries are limited to 5 per student per hour.
+For listing photos: uploads stay in memory (5 MB, at most 30 per user per hour), the type is decided from the file's first bytes (JPEG, PNG, or
+WebP only; never SVG), files are stored in a private bucket under names made of our own ids, and a photo is sent
+only after the same access check as its listing, with the stored content type and `X-Content-Type-Options: nosniff`.
 
 Inviting someone gives the same response whether or not they have an account, but it takes slightly longer when
 they do (one extra database insert for their notification). Someone timing many invites could guess who is
@@ -1184,7 +1234,12 @@ time. None is reachable from HTTP requests.
   another review. An admin can archive a listing that no longer matches.
 - A listing can't be withdrawn from review, un-archived, or un-rejected. A draft made by mistake stays a draft.
   After a rejection or an archive, the landlord creates a new listing for the unit.
-- The student listing page has no search, filters, map, or photos yet (A4 and A5), and a listing is plain text.
+- The student listing page has no search, filters, or map yet (A5), and a listing's description is plain text.
+- Photos are checked by their first bytes only; they aren't re-encoded or resized, and they can't be reordered
+  (remove and upload again). Uploading a photo needs JavaScript, like the lease upload.
+- A photo a student already loaded can stay in that browser's own cache for up to an hour after the listing is
+  archived. In local development photos are kept in memory, so they disappear when the server restarts.
+- Floor plans and application documents can't have files yet (the next parts of A4).
 - Every admin is notified when a listing is submitted, which would be noisy with many admins.
 - Offers expire when someone next looks at the application (or tries to act on it), not on a timer. Nobody
   sees the old status, but the expiry is recorded at that moment, not exactly at the deadline.
@@ -1256,11 +1311,11 @@ TODO: features built, PRs authored, PRs reviewed.
 Next PR-sized tasks. **Member A:** auth hardening, listings and approval, uploads, map. **Member B:** groups,
 the application state machine, offers, and the cost calculator.
 
-| Member A                                                                       | Member B                                                                             |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| ✅ A1. Admin: list pending landlords; approve or reject; promote to admin      | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
-| ✅ A2. Properties, units, floor plans (create/edit with ownership + tests)     | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
-| ✅ A3. Listing state machine + admin review queue with comments                | ✅ B3. Application schema + state machine + `application_events`                     |
-| A4. GCS uploads (multer memory, type/size checks) for floor plans and photos   | ✅ B4. Landlord review actions (document upload comes with A4)                       |
-| A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
-| A6. Seeded demo listings (`seed:demo`) + saved listings                        | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |
+| Member A                                                                            | Member B                                                                             |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| ✅ A1. Admin: list pending landlords; approve or reject; promote to admin           | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
+| ✅ A2. Properties, units, floor plans (create/edit with ownership + tests)          | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
+| ✅ A3. Listing state machine + admin review queue with comments                     | ✅ B3. Application schema + state machine + `application_events`                     |
+| A4. GCS uploads: ✅ listing photos · next: floor plan images, application documents | ✅ B4. Landlord review actions (document upload comes with A4)                       |
+| A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters      | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
+| A6. Seeded demo listings (`seed:demo`) + saved listings                             | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |

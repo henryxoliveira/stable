@@ -177,6 +177,7 @@ model Listing {
 
   unit   Unit           @relation(fields: [unitId], references: [id])
   events ListingEvent[]
+  photos ListingPhoto[]
 
   @@index([unitId])
   @@index([status, submittedAt])
@@ -201,6 +202,28 @@ model ListingEvent {
 
   @@index([listingId, createdAt])
   @@map("listing_events")
+}
+
+/// A photo of a listing (roadmap A4). The file itself is in the storage bucket under
+/// `storageKey`; this row records what it is. Photos can be added or removed only
+/// while the listing is editable, so students see exactly what an admin approved.
+/// CHECK constraints (size 1 byte to 5 MB, the three image types) are in the migration SQL.
+model ListingPhoto {
+  id          String   @id @default(uuid()) @db.Uuid
+  listingId   String   @map("listing_id") @db.Uuid
+  /// "listings/<listing id>/<photo id>": never the name of the uploaded file.
+  storageKey  String   @unique @map("storage_key")
+  /// Decided from the file's first bytes: image/jpeg, image/png, or image/webp.
+  contentType String   @map("content_type")
+  byteSize    Int      @map("byte_size")
+  /// Upload order within the listing (0 first). The first photo is the thumbnail.
+  position    Int
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  listing Listing @relation(fields: [listingId], references: [id])
+
+  @@index([listingId, position])
+  @@map("listing_photos")
 }
 
 /// Server-side sessions, owned by connect-pg-simple (express-session store).
