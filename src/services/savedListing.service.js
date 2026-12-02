@@ -7,6 +7,7 @@
  *   - The Saved page applies that same filter every time it is read. A saved
  *     listing that was archived, or whose landlord was suspended, drops out of
  *     the list (the bookmark row is kept, so it comes back if the listing does).
+ *     The page says how many are no longer available and can clear them.
  *   - Every query is filtered by the student's own id, so nobody sees or changes
  *     anyone else's saved listings.
  */
@@ -58,4 +59,25 @@ export async function listSaved(user) {
     user,
     rows.map((row) => row.listingId),
   );
+}
+
+/** The student's saved rows whose listing they may no longer see (taken down, landlord suspended). */
+const unavailableWhere = (user) => ({
+  userId: user.id,
+  listing: { NOT: visibleTo(user) },
+});
+
+/**
+ * How many of the student's saved listings are no longer available. The Saved page
+ * says so (without naming them, since the student may no longer see them), so a
+ * place doesn't just vanish from their list without a word.
+ */
+export function countUnavailable(user) {
+  return prisma.savedListing.count({ where: unavailableWhere(user) });
+}
+
+/** Remove the student's saved rows for listings they can no longer see. Returns how many. */
+export async function removeUnavailable(user) {
+  const { count } = await prisma.savedListing.deleteMany({ where: unavailableWhere(user) });
+  return count;
 }

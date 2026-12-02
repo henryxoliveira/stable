@@ -4,6 +4,17 @@
 <p class="muted">Your own short list, newest first. Only you can see it. A listing that is taken down disappears
   from here too. <a href="/listings">Browse all listings</a>.</p>
 
+<% if (unavailableCount > 0) { %>
+  <section class="card">
+    <p><%= unavailableCount %> saved <%= unavailableCount === 1 ? 'listing is' : 'listings are' %> no longer available:
+      <%= unavailableCount === 1 ? 'it was' : 'they were' %> taken down, or the landlord's account is on hold.</p>
+    <form method="post" action="/saved/remove-unavailable">
+      <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+      <button type="submit" class="btn small secondary">Remove <%= unavailableCount === 1 ? 'it' : 'them' %> from saved</button>
+    </form>
+  </section>
+<% } %>
+
 <% if (listings.length === 0) { %>
   <section class="card"><p class="muted">You haven't saved any listings yet. Open a listing and choose
     "Save this listing".</p></section>

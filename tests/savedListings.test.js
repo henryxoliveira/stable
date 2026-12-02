@@ -152,6 +152,49 @@ describe('saving never shows more than a student may see', () => {
   });
 });
 
+describe('saved listings that are no longer available (review fix)', () => {
+  it('the Saved page says how many are gone, and can clear them', async () => {
+    const { sam, first, second } = await cast();
+    await sam.post(`/listings/${first.id}/save`);
+    await sam.post(`/listings/${second.id}/save`);
+    expect((await sam.get('/saved')).text).not.toContain('no longer available');
+
+    await prisma.listing.update({ where: { id: first.id }, data: { status: 'ARCHIVED' } });
+    const api = (await sam.get('/api/saved')).body;
+    expect(api.listings.map((l) => l.title)).toEqual(['Second']);
+    expect(api.unavailableCount).toBe(1);
+    const page = (await sam.get('/saved')).text;
+    expect(page).toContain('1 saved listing is no longer available');
+    expect(page).toContain('action="/saved/remove-unavailable"');
+    // The page never says which listing it was (the student may not see it any more).
+    expect(page).not.toContain('First');
+
+    const cleared = await form(sam, '/saved/remove-unavailable');
+    expect(cleared.status).toBe(302);
+    expect(cleared.headers.location).toBe('/saved');
+    expect((await rows(sam.user.id)).map((r) => r.listingId)).toEqual([second.id]);
+    expect((await sam.get('/api/saved')).body.unavailableCount).toBe(0);
+  });
+
+  it("clearing touches only the student's own unavailable rows", async () => {
+    const { sam, sue, first, second } = await cast();
+    for (const p of [sam, sue]) {
+      await p.post(`/listings/${first.id}/save`);
+      await p.post(`/listings/${second.id}/save`);
+    }
+    await prisma.listing.update({ where: { id: first.id }, data: { status: 'ARCHIVED' } });
+    expect((await sam.post('/saved/remove-unavailable')).body).toEqual({ removed: 1 });
+    expect(await rows(sam.user.id)).toHaveLength(1);
+    expect(await rows(sue.user.id)).toHaveLength(2); // Sue's are hers to clear
+  });
+
+  it('a landlord or an admin cannot use it (403)', async () => {
+    const { lena, ada } = await cast();
+    expect((await lena.post('/saved/remove-unavailable')).status).toBe(403);
+    expect((await ada.post('/saved/remove-unavailable')).status).toBe(403);
+  });
+});
+
 describe('who can use saved listings', () => {
   it('a landlord and an admin get 403 on every saved-listing route, and no save button', async () => {
     const { lena, ada, first } = await cast();

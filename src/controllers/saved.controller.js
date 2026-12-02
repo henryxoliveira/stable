@@ -8,18 +8,30 @@ import { formatCents } from '../utils/money.js';
 import { wantsJson } from '../utils/request.js';
 import { formatDateOnly } from '../utils/time.js';
 
+/** The saved listings the student can still see, and how many they can't any more. */
+const loadSaved = async (user) => {
+  const [listings, unavailableCount] = await Promise.all([
+    saved.listSaved(user),
+    saved.countUnavailable(user),
+  ]);
+  return { listings, unavailableCount };
+};
+
 /** GET /saved */
 export async function index(req, res) {
-  res.render('listings/saved', {
-    listings: await saved.listSaved(req.user),
-    formatCents,
-    formatDateOnly,
-  });
+  res.render('listings/saved', { ...(await loadSaved(req.user)), formatCents, formatDateOnly });
 }
 
 /** GET /api/saved */
 export async function apiIndex(req, res) {
-  res.json({ listings: await saved.listSaved(req.user) });
+  res.json(await loadSaved(req.user));
+}
+
+/** POST /saved/remove-unavailable: clear saved listings that are no longer available. */
+export async function removeUnavailable(req, res) {
+  const removed = await saved.removeUnavailable(req.user);
+  if (wantsJson(req)) return res.json({ removed });
+  res.redirect('/saved');
 }
 
 /** POST /listings/:id/save */

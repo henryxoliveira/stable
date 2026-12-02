@@ -257,8 +257,9 @@ same moves. If you change the diagram, the test fails until the code matches (an
   newest first. The list of listings marks the ones already saved.
   - Saving is a bookmark, not a permission. A student can only save a listing they may see right now (404
     otherwise), and the Saved page applies the same visibility filter every time it is read. A saved listing
-    that is archived, or whose landlord is suspended, drops out of the list. A listing whose unit was leased
-    stays, marked as leased.
+    that is archived, or whose landlord is suspended, drops out of the list, and the page says how many are no
+    longer available (without naming them) with a button to remove them (`POST /saved/remove-unavailable`).
+    A listing whose unit was leased stays, marked as leased.
   - One row per student per listing (the table's primary key), so saving twice, even at the same moment, keeps
     one row. Removing twice is fine too.
   - Every query is filtered by the student's own id, so nobody sees or changes someone else's saved listings.
@@ -1305,6 +1306,7 @@ browser with its own cookies.
 | 262 | A saved listing's unit is leased | S, L | still in Saved, marked as leased | ✅ pass (automated) |
 | 263 | Another student looks for the first student's saved listings | S, S2, L | sees none; their own remove doesn't touch the other's | ✅ pass (automated) |
 | 264 | Landlord and admin use the saved-listing routes; logged-out visitor; no CSRF token | L, admin, anonymous, S | 403 everywhere and no Save button; 302 → `/login` (JSON: 401); 403 and nothing saved | ✅ pass (automated) |
+| 265 | A saved listing is archived: the Saved page, then "remove them"; another student with the same saves; a landlord and an admin | S, S2, L, admin | "1 saved listing is no longer available" without its title; removing clears only that student's row; 403 for landlord and admin | ✅ pass (automated) |
 
 | #                                                                     | Scenario | Accounts used | Expected | Actual |
 | --------------------------------------------------------------------- | -------- | ------------- | -------- | ------ |

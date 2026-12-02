@@ -234,6 +234,7 @@ router.post(
 // checks the listing is one they may see (404) and filters every query by their id.
 router.get('/saved', requireRole('STUDENT'), saved.index);
 router.get('/api/saved', requireRole('STUDENT'), saved.apiIndex);
+router.post('/saved/remove-unavailable', requireRole('STUDENT'), saved.removeUnavailable);
 router.post('/listings/:id/save', requireRole('STUDENT'), listingId, saved.save);
 router.post(
   '/listings/:id/unsave',
