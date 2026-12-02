@@ -58,31 +58,31 @@ applications. Every step is permission-checked and audited.
 
 Status key: ✅ done · 🚧 in progress · ⬜ planned
 
-| Feature                                                                               | Status |
-| ------------------------------------------------------------------------------------- | ------ |
-| Registration (students need `@scu.edu`; landlords start pending), login, logout       | ✅     |
-| Server-side sessions in Postgres; login required for everything but the allow-list    | ✅     |
-| Role and account-status checks; record-ownership helper                               | ✅     |
-| First-admin seed script (idempotent)                                                  | ✅     |
-| Admin: approve or reject landlord accounts; promote admins                            | ✅     |
-| Landlord: properties, units, floor plans; listings drafted and submitted for review   | ✅     |
-| Admin review queue for listings: approve, return with a comment, or reject            | ✅     |
-| Students browse approved listings (unapproved ones are filtered out in the query)     | ✅     |
-| Listing photos, stored in Google Cloud Storage (type and size checked)                | ✅     |
-| Floor plan images (same storage and checks as photos)                                 | ✅     |
-| Application documents (same storage)                                                  | ⬜     |
-| Interactive map (Leaflet + OpenStreetMap), with price, units, and floor plans per pin | ⬜     |
-| Search filters: price per person, people it fits, distance to campus (haversine)      | ✅     |
-| Saved listings                                                                        | ⬜     |
-| Roommate groups per term (invite by email, accept, decline, transfer, leave, history) | ✅     |
-| Group application lifecycle, document requests, offers with deadlines                 | ✅     |
-| Offer acceptance with row locking; competing applications auto-closed                 | ✅     |
-| Cost calculator: per-person rent, utilities, and parking, on- vs. off-campus          | ✅     |
-| Student subleases (same approval and application flow)                                | ⬜     |
-| In-app notifications                                                                  | ✅     |
-| AI lease summary: key terms, risky clauses, pre-filled cost estimate                  | ✅     |
-| Compare saved estimates side by side (cheapest highlighted)                           | ✅     |
-| (Stretch) On-campus room selection with time slots                                    | ⬜     |
+| Feature                                                                                         | Status |
+| ----------------------------------------------------------------------------------------------- | ------ |
+| Registration (students need `@scu.edu`; landlords start pending), login, logout                 | ✅     |
+| Server-side sessions in Postgres; login required for everything but the allow-list              | ✅     |
+| Role and account-status checks; record-ownership helper                                         | ✅     |
+| First-admin seed script (idempotent)                                                            | ✅     |
+| Admin: approve or reject landlord accounts; promote admins                                      | ✅     |
+| Landlord: properties, units, floor plans; listings drafted and submitted for review             | ✅     |
+| Admin review queue for listings: approve, return with a comment, or reject                      | ✅     |
+| Students browse approved listings (unapproved ones are filtered out in the query)               | ✅     |
+| Listing photos, stored in Google Cloud Storage (type and size checked)                          | ✅     |
+| Floor plan images (same storage and checks as photos)                                           | ✅     |
+| Application documents (same storage)                                                            | ⬜     |
+| Interactive map (Leaflet + OpenStreetMap): a pin per listing with price per person and distance | ✅     |
+| Search filters: price per person, people it fits, distance to campus (haversine)                | ✅     |
+| Saved listings                                                                                  | ⬜     |
+| Roommate groups per term (invite by email, accept, decline, transfer, leave, history)           | ✅     |
+| Group application lifecycle, document requests, offers with deadlines                           | ✅     |
+| Offer acceptance with row locking; competing applications auto-closed                           | ✅     |
+| Cost calculator: per-person rent, utilities, and parking, on- vs. off-campus                    | ✅     |
+| Student subleases (same approval and application flow)                                          | ⬜     |
+| In-app notifications                                                                            | ✅     |
+| AI lease summary: key terms, risky clauses, pre-filled cost estimate                            | ✅     |
+| Compare saved estimates side by side (cheapest highlighted)                                     | ✅     |
+| (Stretch) On-campus room selection with time slots                                              | ⬜     |
 
 ## Roles and permissions
 
@@ -237,6 +237,21 @@ same moves. If you change the diagram, the test fails until the code matches (an
     keeps what was typed. A landlord's or an admin's list has no filters.
   - `GET /api/map/listings` gives the same rows as pins for the map page (students only): id, title, location,
     price per person, beds, and distance. It is built from the same rows as the list.
+- **Map.** `/map` (students) shows the same listings as pins on an OpenStreetMap map, with the campus marked
+  and the same three filters. Clicking a pin shows the title (a link to the listing), the price per person, and
+  the distance.
+  - The page itself contains no listings. A small script (`src/public/js/map.js`) asks
+    `GET /api/map/listings` and draws what the server returns, so the map can't show anything the list wouldn't.
+  - A listing whose property has no map location can't get a pin. The feed returns how many matching listings
+    that is (`unmappedCount`), and the page says "3 listings on the map. 2 more have no map location (see the
+    list)", so the map and the list don't look like they disagree.
+  - Leaflet 1.9.4 is copied into the repo (`src/public/vendor/leaflet/`, with its license and the checksum of
+    the package it came from) and not loaded from a CDN. That keeps the Content Security Policy at
+    `script-src 'self'`. The only thing loosened is `img-src`, which also allows `https://tile.openstreetmap.org`
+    for the map tiles.
+  - Text from the server (a listing's title) is put in the popup with `textContent`, never as HTML.
+  - OpenStreetMap's tile servers refuse requests with no `Referer`. The site's policy is `no-referrer`, so only
+    the tile images opt in to sending the site's address (the origin, never the page path).
 - **Photos.** The landlord adds up to 8 photos from the listing page (JPEG, PNG, or WebP, at most 5 MB each).
   Like the text, photos can be added or removed only while the listing is a draft or was returned, so an admin
   reviews exactly what students will see. The first photo is the thumbnail on the list of listings.
@@ -258,18 +273,18 @@ same moves. If you change the diagram, the test fails until the code matches (an
   - In tests and local development the files are kept in memory (`createApp({ storage })`, the same idea as the
     fake AI client). In production without `GCS_BUCKET`, uploads are turned off (503) and the page says so.
 
-| Route (each also answers JSON under `/api/…`)                            | Who                            | What                                    |
-| ------------------------------------------------------------------------ | ------------------------------ | --------------------------------------- |
-| `GET /listings`, `GET /listings/:id`                                     | anyone logged in               | The list and one listing, by role       |
-| `GET /units/:id/listings/new`, `POST /units/:id/listings`                | the unit's landlord            | Create a draft                          |
-| `GET /listings/:id/edit`, `POST /listings/:id`                           | the listing's landlord         | Edit a draft or a returned listing      |
-| `POST /listings/:id/submit`                                              | its landlord, if ACTIVE        | Submit (or resubmit) for review         |
-| `POST /listings/:id/archive`                                             | its landlord, or an admin      | Archive an approved listing             |
-| `POST /listings/:id/photos`, `POST /listings/:id/photos/:photoId/delete` | its landlord, while editable   | Add or remove a photo                   |
-| `GET /listings/:id/photos/:photoId`                                      | anyone who may see the listing | The image itself                        |
-| `GET /listings?maxRent=&minBeds=&maxMiles=`, `GET /api/map/listings`     | student                        | The filtered list; the pins for the map |
-| `GET /admin/listings`                                                    | admin                          | The review queue and recent decisions   |
-| `POST /admin/listings/:id/approve`, `…/request-changes`, `…/reject`      | admin                          | Decide a submitted listing              |
+| Route (each also answers JSON under `/api/…`)                                    | Who                            | What                                      |
+| -------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------- |
+| `GET /listings`, `GET /listings/:id`                                             | anyone logged in               | The list and one listing, by role         |
+| `GET /units/:id/listings/new`, `POST /units/:id/listings`                        | the unit's landlord            | Create a draft                            |
+| `GET /listings/:id/edit`, `POST /listings/:id`                                   | the listing's landlord         | Edit a draft or a returned listing        |
+| `POST /listings/:id/submit`                                                      | its landlord, if ACTIVE        | Submit (or resubmit) for review           |
+| `POST /listings/:id/archive`                                                     | its landlord, or an admin      | Archive an approved listing               |
+| `POST /listings/:id/photos`, `POST /listings/:id/photos/:photoId/delete`         | its landlord, while editable   | Add or remove a photo                     |
+| `GET /listings/:id/photos/:photoId`                                              | anyone who may see the listing | The image itself                          |
+| `GET /listings?maxRent=&minBeds=&maxMiles=`, `GET /map`, `GET /api/map/listings` | student                        | The filtered list; the map page; its pins |
+| `GET /admin/listings`                                                            | admin                          | The review queue and recent decisions     |
+| `POST /admin/listings/:id/approve`, `…/request-changes`, `…/reject`              | admin                          | Decide a submitted listing                |
 
 Code: `src/services/listing.workflow.js`, `src/services/listing.service.js`,
 `src/controllers/listings.controller.js`, `src/validation/listing.schemas.js`, views in `src/views/listings/`
@@ -1222,10 +1237,17 @@ browser with its own cookies.
 | 239 | Map data asked for by a landlord, an admin, and a logged-out visitor | L, admin, anonymous | 403 / 403 / 401 | ✅ pass (automated) |
 | 240 | Distance filter with two unlocated listings, with and without a price filter; no distance filter | S, L | "2 listings have no map location…" (1 with the price filter); nothing said without a distance filter | ✅ pass (automated) |
 | 241 | Landlord's property form | L | explains what a map location is used for | ✅ pass (automated) |
+| 242 | Student opens the map page, plain and with filters | S | 200; Leaflet and the map script come from this site; the filters are passed to the map data and kept in the link to the list | ✅ pass (automated) |
+| 243 | Map page with a bad filter | S | 400 with the message under the box; no map data is requested | ✅ pass (automated) |
+| 244 | Landlord, admin, and logged-out visitor open the map | L, admin, anonymous | 403 / 403 / 302 → `/login` | ✅ pass (automated) |
+| 245 | Student dashboard and list of listings link to the map | S | links present; the list's link keeps its filters | ✅ pass (automated) |
+| 246 | Security headers on the map page | S | images also allowed from OpenStreetMap's tile server; scripts from this site only; referrer policy still `no-referrer` | ✅ pass (automated) |
+| 247 | Leaflet files and the map script; how the script writes text and asks for tiles | anonymous, unit test | served from this site; no `innerHTML`; tiles sent with the site's origin as Referer | ✅ pass (automated) |
+| 248 | Map data with one located and two unlocated listings; with a distance filter | S, L | one pin and `unmappedCount` 2, which the page reports; 0 with a distance filter (the list leaves them out too) | ✅ pass (automated) |
 
 | #                                                                     | Scenario | Accounts used | Expected | Actual |
 | --------------------------------------------------------------------- | -------- | ------------- | -------- | ------ |
-| Latest run (local, 2026-11-30): **561 tests, 24 files, all passing.** |
+| Latest run (local, 2026-11-30): **570 tests, 25 files, all passing.** |
 
 ## Security review
 
@@ -1287,8 +1309,10 @@ time. None is reachable from HTTP requests.
   another review. An admin can archive a listing that no longer matches.
 - A listing can't be withdrawn from review, un-archived, or un-rejected. A draft made by mistake stays a draft.
   After a rejection or an archive, the landlord creates a new listing for the unit.
-- The student listing page has no map yet (the next part of A5) and no text search, and a listing's
-  description is plain text.
+- There is no text search, and a listing's description is plain text.
+- The map needs JavaScript and loads its background from OpenStreetMap's public tile servers, which are run by
+  volunteers and meant for light use; a real product would pay for a tile service. Only properties with a map
+  location get a pin, and a landlord types the latitude and longitude by hand (there is no address lookup).
 - Price per person and distance are filtered in the app after the database query, which is fine for a few
   hundred listings but would need SQL (or PostGIS) on a big site. Distance is a straight line from one point on
   campus, not a walking or driving route.
@@ -1370,11 +1394,11 @@ TODO: features built, PRs authored, PRs reviewed.
 Next PR-sized tasks. **Member A:** auth hardening, listings and approval, uploads, map. **Member B:** groups,
 the application state machine, offers, and the cost calculator.
 
-| Member A                                                                                      | Member B                                                                             |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| ✅ A1. Admin: list pending landlords; approve or reject; promote to admin                     | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
-| ✅ A2. Properties, units, floor plans (create/edit with ownership + tests)                    | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
-| ✅ A3. Listing state machine + admin review queue with comments                               | ✅ B3. Application schema + state machine + `application_events`                     |
-| A4. GCS uploads: ✅ listing photos, floor plan images · next: application documents           | ✅ B4. Landlord review actions (document upload comes with A4)                       |
-| A5. ✅ price, size, and haversine distance filters + JSON endpoint · next: map page (Leaflet) | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
-| A6. Seeded demo listings (`seed:demo`) + saved listings                                       | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |
+| Member A                                                                            | Member B                                                                             |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| ✅ A1. Admin: list pending landlords; approve or reject; promote to admin           | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
+| ✅ A2. Properties, units, floor plans (create/edit with ownership + tests)          | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
+| ✅ A3. Listing state machine + admin review queue with comments                     | ✅ B3. Application schema + state machine + `application_events`                     |
+| A4. GCS uploads: ✅ listing photos, floor plan images · next: application documents | ✅ B4. Landlord review actions (document upload comes with A4)                       |
+| ✅ A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters   | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
+| A6. Seeded demo listings (`seed:demo`) + saved listings                             | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |

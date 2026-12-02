@@ -2,29 +2,9 @@
 <p><a href="/dashboard/student">← Student dashboard</a></p>
 <h1>Listings</h1>
 <p class="muted">Every listing here was reviewed and approved by a Stable admin. Lowest rent first; rent is
-  per month for the whole unit.</p>
+  per month for the whole unit. <a href="/map<%= filterQuery %>">See them on a map</a>.</p>
 
-<form method="get" action="/listings" class="card filters" novalidate>
-  <div class="filter">
-    <label for="maxRent">Most per person, per month ($)</label>
-    <input id="maxRent" name="maxRent" type="text" inputmode="decimal" placeholder="e.g. 1200" value="<%= values.maxRent || '' %>">
-    <%- include('../partials/field-error', { field: 'maxRent' }) %>
-  </div>
-  <div class="filter">
-    <label for="minBeds">Fits at least (people)</label>
-    <input id="minBeds" name="minBeds" type="number" min="1" max="16" step="1" value="<%= values.minBeds || '' %>">
-    <%- include('../partials/field-error', { field: 'minBeds' }) %>
-  </div>
-  <div class="filter">
-    <label for="maxMiles">Within (miles of SCU)</label>
-    <input id="maxMiles" name="maxMiles" type="text" inputmode="decimal" placeholder="e.g. 1.5" value="<%= values.maxMiles || '' %>">
-    <%- include('../partials/field-error', { field: 'maxMiles' }) %>
-  </div>
-  <div class="filter actions">
-    <button type="submit" class="btn">Filter</button>
-    <% if (filtered) { %><a href="/listings">Clear filters</a><% } %>
-  </div>
-</form>
+<%- include('_filters', { action: '/listings', values, errors, filtered }) %>
 <% if (filtered && Object.keys(errors).length === 0) { %>
   <p class="muted"><%= listings.length %> of <%= total %> <%= total === 1 ? 'listing' : 'listings' %> match.
     Price per person assumes every bed is taken. Distance is a straight line from campus, and listings

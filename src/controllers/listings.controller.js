@@ -28,6 +28,23 @@ const filtersOf = (req) => {
   return { maxRentCents, maxMiles, minBeds };
 };
 
+const FILTER_FIELDS = ['maxRent', 'maxMiles', 'minBeds'];
+
+/**
+ * The filled-in filter boxes as a query string ("?maxMiles=1.5&minBeds=2", or ""),
+ * so the list and the map can link to each other and keep the same filters.
+ * @param {Record<string, unknown>} values  what was typed (the request's query string)
+ */
+function filterQueryString(values) {
+  const params = new URLSearchParams();
+  for (const field of FILTER_FIELDS) {
+    const value = values[field];
+    if (typeof value === 'string' && value.trim() !== '') params.set(field, value.trim());
+  }
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
 /** The student's list of listings with its filter form. */
 async function renderBrowse(req, res, { status = 200, errors = {}, values = req.query } = {}) {
   // With a bad filter nothing is listed: the person fixes the box first.
@@ -37,17 +54,36 @@ async function renderBrowse(req, res, { status = 200, errors = {}, values = req.
     listings.countBrowsable(req.user),
     hasErrors ? 0 : listings.countWithoutLocation(req.user, filtersOf(req)),
   ]);
-  const filtered = ['maxRent', 'maxMiles', 'minBeds'].some((k) => `${values[k] ?? ''}`.trim());
+  const filterQuery = filterQueryString(values);
   res.status(status).render('listings/browse', {
     listings: list,
     total,
     withoutLocation,
-    filtered,
+    filtered: filterQuery !== '',
+    filterQuery,
     errors,
     values,
     ...viewHelpers,
   });
 }
+
+/**
+ * GET /map (students). The page itself has no listings in it: /js/map.js asks
+ * GET /api/map/listings (with the same filters) and draws the pins. With a bad
+ * filter the page shows the message and asks for nothing.
+ */
+function renderMap(req, res, { status = 200, errors = {} } = {}) {
+  const filterQuery = filterQueryString(req.query);
+  res.status(status).render('listings/map', {
+    feed: Object.keys(errors).length === 0 ? `/api/map/listings${filterQuery}` : null,
+    filtered: filterQuery !== '',
+    filterQuery,
+    errors,
+    values: req.query,
+  });
+}
+export const map = (req, res) => renderMap(req, res);
+export const mapInvalid = (req, res, { errors }) => renderMap(req, res, { status: 400, errors });
 
 /**
  * GET /listings. One address, three audiences: a student browses approved

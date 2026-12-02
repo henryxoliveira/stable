@@ -1,0 +1,20 @@
+<%- include('../partials/header', { title: 'Map' }) %>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<p><a href="/dashboard/student">← Student dashboard</a></p>
+<h1>Map</h1>
+<p class="muted">Approved listings near Santa Clara University. Only listings whose landlord gave a map location
+  appear here; <a href="/listings<%= filterQuery %>">see all of them as a list</a>.</p>
+
+<%- include('_filters', { action: '/map', values, errors, filtered }) %>
+
+<% if (feed) { %>
+  <p id="map-status" class="muted" role="status">Loading the map…</p>
+  <div id="map" data-feed="<%= feed %>"></div>
+  <noscript><p class="alert">The map needs JavaScript. The <a href="/listings<%= filterQuery %>">list of listings</a> works without it.</p></noscript>
+  <p class="muted">Distances are straight lines from campus. Map data © OpenStreetMap contributors.</p>
+  <script src="/vendor/leaflet/leaflet.js" defer></script>
+  <script src="/js/map.js" defer></script>
+<% } else { %>
+  <section class="card"><p class="muted">Fix the filter above to see the map.</p></section>
+<% } %>
+<%- include('../partials/footer') %>

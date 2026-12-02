@@ -200,6 +200,12 @@ router.get(
 router.get('/api/listings', browseFilters, listings.apiIndex);
 // The map's pins: the same rows and filters as the list, for students.
 router.get('/api/map/listings', requireRole('STUDENT'), browseFilters, listings.apiMap);
+router.get(
+  '/map',
+  requireRole('STUDENT'),
+  validate(browseQuery, { source: 'query', view: listings.mapInvalid }),
+  listings.map,
+);
 router.get('/listings/:id', listingId, listings.show);
 router.get('/api/listings/:id', listingId, listings.apiShow);
 

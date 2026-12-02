@@ -3,3 +3,4 @@ coverage
 prisma/migrations
 package-lock.json
 *.ejs
+src/public/vendor

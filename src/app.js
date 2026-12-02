@@ -52,7 +52,17 @@ export function createApp({
   app.set('views', path.join(here, 'views'));
   app.disable('x-powered-by');
 
-  app.use(helmet());
+  // Security headers. The Content Security Policy keeps helmet's defaults (scripts
+  // and everything else from this site only) with ONE addition: images may also
+  // come from OpenStreetMap's tile server, which draws the map (A5). Leaflet itself
+  // is served from /vendor, so `script-src` stays 'self'.
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: { 'img-src': ["'self'", 'data:', 'https://tile.openstreetmap.org'] },
+      },
+    }),
+  );
 
   // --- Public, no session needed ---
   app.use(express.static(path.join(here, 'public'), { maxAge: '1h' }));
