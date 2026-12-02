@@ -969,7 +969,9 @@ gcloud run jobs execute stable-seed-admin --region REGION --wait   # re-running 
 `scripts/seed-demo.js` adds a demo landlord (`demo-landlord@example.com`), 8 properties near SCU with 11 units
 between them, and one approved listing per unit, so the list, the filters, and the map have something to show.
 Every name, address, price, and description in `scripts/demo-data.js` was **made up by the team**; nothing is
-copied or scraped from any site, and each description says it is a demo.
+copied or scraped from any site, and each description says it is a demo. The addresses name a real street near
+campus but have no house number and end in "(demo)" (for example "Franklin St (demo)"), and the map pins are
+rounded to about a block, so no demo listing points at someone's actual home.
 
 - **Safe to run again, and on a database with real data.** It only adds rows that are missing. It never updates
   or deletes anything, so an edited property keeps its edits and an archived demo listing stays archived. It only
@@ -1273,12 +1275,13 @@ browser with its own cookies.
 | 247 | Leaflet files and the map script; how the script writes text and asks for tiles | anonymous, unit test | served from this site; no `innerHTML`; tiles sent with the site's origin as Referer | ✅ pass (automated) |
 | 248 | Map data with one located and two unlocated listings; with a distance filter | S, L | one pin and `unmappedCount` 2, which the page reports; 0 with a distance filter (the list leaves them out too) | ✅ pass (automated) |
 | 249 | The demo data: 8 properties, each within 3 miles of SCU; every unit and listing against the form rules | unit test | unique names; real coordinates; each description says it is a demo; all pass the listing form's checks | ✅ pass (automated) |
-| 250 | `seed:demo` with no admin; then with the demo email already used by a student | script | "needs-admin" / "conflict"; nothing created or changed either time | ✅ pass (automated) |
-| 251 | `seed:demo` first run, then a second run | script, admin | 8 properties, 11 units, 11 approved listings with a 3-step history under the admin; the second run adds and changes nothing | ✅ pass (automated) |
-| 252 | `seed:demo` after one demo listing was archived and another removed | script | only the missing one is added; the archived one stays archived | ✅ pass (automated) |
-| 253 | `seed:demo` next to another landlord's property with the same name | script, L | their property is untouched and gets no units | ✅ pass (automated) |
-| 254 | Demo landlord login with and without a password; a second run with a new password; a short password | script | can log in only with the first password given; never reset; a short one is refused | ✅ pass (automated) |
-| 255 | Student browses after `seed:demo` | S | all 11 in the list with distances under 3 mi, all 11 as map pins, and the distance filter finds some | ✅ pass (automated) |
+| 250 | Demo addresses and pins | unit test | no house numbers, each address ends in "(demo)", coordinates rounded to 3 decimal places | ✅ pass (automated) |
+| 251 | `seed:demo` with no admin; then with the demo email already used by a student | script | "needs-admin" / "conflict"; nothing created or changed either time | ✅ pass (automated) |
+| 252 | `seed:demo` first run, then a second run | script, admin | 8 properties, 11 units, 11 approved listings with a 3-step history under the admin; the second run adds and changes nothing | ✅ pass (automated) |
+| 253 | `seed:demo` after one demo listing was archived and another removed | script | only the missing one is added; the archived one stays archived | ✅ pass (automated) |
+| 254 | `seed:demo` next to another landlord's property with the same name | script, L | their property is untouched and gets no units | ✅ pass (automated) |
+| 255 | Demo landlord login with and without a password; a second run with a new password; a short password | script | can log in only with the first password given; never reset; a short one is refused | ✅ pass (automated) |
+| 256 | Student browses after `seed:demo` | S | all 11 in the list with distances under 3 mi, all 11 as map pins, and the distance filter finds some | ✅ pass (automated) |
 
 | #                                                                     | Scenario | Accounts used | Expected | Actual |
 | --------------------------------------------------------------------- | -------- | ------------- | -------- | ------ |
