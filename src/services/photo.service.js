@@ -18,16 +18,16 @@
  */
 import { randomUUID } from 'node:crypto';
 import { prisma } from '../db/prisma.js';
-import { HttpError, badRequest, conflict, forbidden, notFound } from '../utils/httpError.js';
+import { conflict, forbidden, notFound } from '../utils/httpError.js';
 import { assertOwnership } from '../middleware/authorize.js';
-import { detectImageType } from '../utils/fileType.js';
+import { requireImage } from '../utils/fileType.js';
 import { photoUrl, visibleTo } from './listing.service.js';
 import { STATE_LABELS, canEdit } from './listing.workflow.js';
+import { removeQuietly, uploadsDisabled } from './storage.service.js';
 
 export const MAX_PHOTOS_PER_LISTING = 8;
 
-const uploadsDisabled = () =>
-  new HttpError(503, 'UPLOADS_DISABLED', 'Photo uploads are turned off on this server.');
+const photosDisabled = () => uploadsDisabled('Photo uploads');
 const notEditable = (status) =>
   conflict(
     `This listing is ${STATE_LABELS[status].toLowerCase()}, so its photos can't be changed.`,
@@ -67,7 +67,7 @@ async function loadForPhotoChange(db, user, listingId) {
  * @param {import('./storage.service.js').FileStore | null} storage
  */
 export async function assertCanAddPhoto(user, storage, listingId) {
-  if (!storage) throw uploadsDisabled();
+  if (!storage) throw photosDisabled();
   const { photoCount } = await loadForPhotoChange(prisma, user, listingId);
   if (photoCount >= MAX_PHOTOS_PER_LISTING) throw tooMany();
 }
@@ -86,10 +86,8 @@ export async function assertCanAddPhoto(user, storage, listingId) {
  * @returns {Promise<{ id: string, url: string }>}
  */
 export async function addPhoto(user, storage, listingId, file) {
-  if (!storage) throw uploadsDisabled();
-  if (!file) throw badRequest('Choose a photo to upload.');
-  const contentType = detectImageType(file.buffer);
-  if (!contentType) throw badRequest("That file isn't a JPEG, PNG, or WebP image.");
+  if (!storage) throw photosDisabled();
+  const contentType = requireImage(file, 'Choose a photo to upload.');
 
   const id = randomUUID();
   const storageKey = `listings/${listingId}/${id}`; // our own ids, never the uploaded file name
@@ -140,11 +138,7 @@ export async function removePhoto(user, storage, listingId, photoId) {
     await tx.listingPhoto.delete({ where: { id: photoId } });
     return photo.storageKey;
   });
-  try {
-    await storage?.remove(storageKey);
-  } catch (err) {
-    console.error(`Could not remove the stored file ${storageKey}:`, err.message);
-  }
+  await removeQuietly(storage, storageKey);
 }
 
 /**

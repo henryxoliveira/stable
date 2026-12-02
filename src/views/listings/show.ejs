@@ -123,7 +123,8 @@
     <ul>
       <% unit.floorPlans.forEach((plan) => { %>
         <li><%= plan.name %><% if (plan.squareFeet) { %> · <%= plan.squareFeet.toLocaleString('en-US') %> sq ft<% } %>
-          <% if (plan.notes) { %><span class="muted">· <%= plan.notes %></span><% } %></li>
+          <% if (plan.notes) { %><span class="muted">· <%= plan.notes %></span><% } %>
+          <% if (plan.imageUrl) { %><br><a href="<%= plan.imageUrl %>"><img class="floor-plan-image" src="<%= plan.imageUrl %>" alt="Floor plan: <%= plan.name %>" loading="lazy"></a><% } %></li>
       <% }) %>
     </ul>
   <% } %>

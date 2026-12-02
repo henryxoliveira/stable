@@ -69,7 +69,8 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned
 | Admin review queue for listings: approve, return with a comment, or reject            | ✅     |
 | Students browse approved listings (unapproved ones are filtered out in the query)     | ✅     |
 | Listing photos, stored in Google Cloud Storage (type and size checked)                | ✅     |
-| Floor plan images and application documents (same storage)                            | ⬜     |
+| Floor plan images (same storage and checks as photos)                                 | ✅     |
+| Application documents (same storage)                                                  | ⬜     |
 | Interactive map (Leaflet + OpenStreetMap), with price, units, and floor plans per pin | ⬜     |
 | Search filters: price per person, distance to campus (haversine), bedrooms            | ⬜     |
 | Saved listings                                                                        | ⬜     |
@@ -130,8 +131,14 @@ this too, so they're ready when an admin approves them; they just can't publish 
   studio), **beds** (how many people it fits, 1 to 16, the same as the largest roommate group), bathrooms
   in half steps, optional square feet, and monthly **rent, utilities, and parking** for the whole unit.
   Every unit starts `AVAILABLE`. Only accepting an offer (B5) will mark it `LEASED`.
-- A **floor plan** belongs to a unit: a name (unique within the unit), optional square feet, and notes. The
-  image upload comes with Cloud Storage uploads (A4).
+- A **floor plan** belongs to a unit: a name (unique within the unit), optional square feet, notes, and one
+  optional **image** (JPEG, PNG, or WebP, at most 5 MB), added from the floor plan's edit page. The image uses
+  the same file store and the same checks as listing photos (see Workflow A): the type is decided from the
+  file's first bytes, the file lives in the private bucket, and it is only sent by the app
+  (`GET /floor-plans/:id/image`). The owner and admins can always load it; a student can only when the unit has
+  an approved listing they may see, otherwise it is a 404. Replacing an image removes the old file. The image
+  keeps the same address when it is replaced, so it is sent with `Cache-Control: no-cache` (the browser checks
+  every time and never shows an old copy). Floor plan uploads count toward the same 30-per-hour upload limit as photos.
 - **Money** is typed in dollars (`2400`, `2400.50`, or `$2,400.50`) and stored as integer cents (`240050`),
   parsed from the text in `src/utils/money.js` (shared with the cost calculator) so no floating-point rounding is involved. Amounts over
   $100,000, negative amounts, and more than two digits of cents are refused.
@@ -143,6 +150,7 @@ this too, so they're ready when an admin approves them; they just can't publish 
   latitude and longitude set together) and unique indexes for unit labels and floor plan names.
 - Code: `src/services/property.service.js`, `src/controllers/properties.controller.js`,
   `src/validation/property.schemas.js`, views in `src/views/properties/`, `units/`, and `floor-plans/`.
+  Floor plan images: `src/services/floorPlanImage.service.js`, `src/controllers/floorPlanImages.controller.js`.
 
 ## Workflows
 
@@ -653,7 +661,7 @@ button). Only students reach this route; landlords and admins get 403.
 **Implemented now** (`prisma/schema.prisma`, migrations `20261102000000_init`, `20261110030323_roommate_groups`,
 `20261124073118_cost_estimates`, `20261125024115_admin_account_decisions`, `20261125025154_properties_units_floor_plans`,
 `20261125074417_lease_summaries`, `20261126065226_applications`, `20261126075425_application_closed`,
-`20261126180000_notifications`, `20261127060839_listings`, and `20261201034828_listing_photos`):
+`20261126180000_notifications`, `20261127060839_listings`, `20261201034828_listing_photos`, and `20261201035622_floor_plan_images`):
 
 | Table            | Columns                                                                                                                                                                          | Notes                                    |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
@@ -672,7 +680,7 @@ button). Only students reach this route; landlords and admins get 403.
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `properties`  | `id`, `owner_id` → users, `name`, `address`, `city`, `state` (default CA), `postal_code`, `latitude`, `longitude` (both or neither), `description`, `created_at`, `updated_at`                           | Index on `owner_id`                                                |
 | `units`       | `id`, `property_id` → properties, `label`, `bedrooms`, `beds` (1–16), `bathrooms` (half steps), `square_feet`, `rent_cents`, `utilities_cents`, `parking_cents`, `status` (AVAILABLE/LEASED), timestamps | Unique `(property_id, label)`; CHECKs on ranges and cents ≥ 0      |
-| `floor_plans` | `id`, `unit_id` → units, `name`, `square_feet`, `notes`, timestamps                                                                                                                                      | Unique `(unit_id, name)`. The image file arrives with uploads (A4) |
+| `floor_plans` | `id`, `unit_id` → units, `name`, `square_feet`, `notes`, `image_key` (unique), `image_type`, timestamps                                                                                                  | Unique `(unit_id, name)`. The image file arrives with uploads (A4) |
 
 ```mermaid
 erDiagram
@@ -772,6 +780,9 @@ erDiagram
 
 `position` is the upload order within the listing. The database refuses a photo over 5 MB (or empty), a
 `content_type` other than `image/jpeg`, `image/png`, or `image/webp`, and a negative position.
+
+A floor plan's image is two columns on `floor_plans` (migration `20261201035622_floor_plan_images`): `image_key`
+(where the file is) and `image_type`. The database refuses one without the other, and any type but those three.
 
 **AI lease summaries** (migration `20261125074417_lease_summaries`):
 
@@ -1171,8 +1182,19 @@ browser with its own cookies.
 | 214 | Listing page: who gets the upload form and remove buttons                                                     | L, admin         | only the owner of an editable listing; an admin sees the photos but no form                                                         | ✅ pass (automated)         |
 | 215 | Uploads turned off (no file store configured)                                                                 | L                | 503 `UPLOADS_DISABLED`; the page says photo uploads are turned off                                                                  | ✅ pass (automated)         |
 | 216 | 31st upload in an hour by one landlord (the first 30 being refused files); then another landlord              | L, L2            | 429 before the file is read, nothing saved; the other landlord's upload works                                                       | ✅ pass (automated)         |
+| 217 | Owner sets a floor plan image, replaces it, removes it, then clicks remove again                              | L                | 201 each; the old file is removed on replace; row cleared and file gone; second remove 404                                          | ✅ pass (automated)         |
+| 218 | Floor plan image: an HTML file named `.jpg`, an SVG, no file; a refused replacement                           | L                | 400 each, nothing stored; the image that was there is kept                                                                          | ✅ pass (automated)         |
+| 219 | Student loads a floor plan image: no listing, a draft, approved, suspended landlord, archived                 | S, L             | 404 / 404 / 200 and shown on the listing page / 404 / 404                                                                           | ✅ pass (automated)         |
+| 220 | Owner and admin load a floor plan image; a floor plan without one                                             | L, admin         | 200 for both, linked from the property page; no image address in the API                                                            | ✅ pass (automated)         |
+| 221 | Floor plan image: missing id, malformed id, stored file gone                                                  | L                | 404 / 400 / 404                                                                                                                     | ✅ pass (automated)         |
+| 222 | Another landlord sets, removes, or loads the image; a student or an admin sets or removes it                  | L, L2, S, admin  | 404 everywhere for the other landlord; 403 for the student and admin; nothing changes                                               | ✅ pass (automated)         |
+| 223 | Logged-out visitor loads a floor plan image; an upload without a CSRF token                                   | anonymous, L     | 302 → `/login`; 403 and nothing changes                                                                                             | ✅ pass (automated)         |
+| 224 | Floor plan edit page, and with uploads turned off                                                             | L                | upload form, image, and remove button shown; turned off: 503 and a note instead of the form                                         | ✅ pass (automated)         |
+| 225 | Floor plan rows written straight into the database                                                            | none             | refused: a key without a type, a type without a key, an unknown type                                                                | ✅ pass (automated)         |
+| 226 | Floor plan image after it is replaced: the caching header                                                     | L                | `private, no-cache`, so no old copy is shown                                                                                        | ✅ pass (automated)         |
+| 227 | 31st image upload in an hour, on a floor plan                                                                 | L                | 429 before the file is read; the floor plan has no image                                                                            | ✅ pass (automated)         |
 
-Latest run (local, 2026-12-01): **533 tests, 21 files, all passing.**
+Latest run (local, 2026-12-01): **547 tests, 22 files, all passing.**
 
 ## Security review
 
@@ -1239,7 +1261,9 @@ time. None is reachable from HTTP requests.
   (remove and upload again). Uploading a photo needs JavaScript, like the lease upload.
 - A photo a student already loaded can stay in that browser's own cache for up to an hour after the listing is
   archived. In local development photos are kept in memory, so they disappear when the server restarts.
-- Floor plans and application documents can't have files yet (the next parts of A4).
+- Application documents can't have files yet (the last part of A4).
+- A floor plan's image can be changed at any time, like the unit's rent and beds, including after the listing
+  was approved. Only the listing's own text and photos are frozen for review.
 - Every admin is notified when a listing is submitted, which would be noisy with many admins.
 - Offers expire when someone next looks at the application (or tries to act on it), not on a timer. Nobody
   sees the old status, but the expiry is recorded at that moment, not exactly at the deadline.
@@ -1316,6 +1340,6 @@ the application state machine, offers, and the cost calculator.
 | ✅ A1. Admin: list pending landlords; approve or reject; promote to admin           | ✅ B1. Schema + service: roommate groups per term, invites, accept/decline, "ready"  |
 | ✅ A2. Properties, units, floor plans (create/edit with ownership + tests)          | ✅ B2. Cost calculator service + page (cents, rent split, on- vs. off-campus)        |
 | ✅ A3. Listing state machine + admin review queue with comments                     | ✅ B3. Application schema + state machine + `application_events`                     |
-| A4. GCS uploads: ✅ listing photos · next: floor plan images, application documents | ✅ B4. Landlord review actions (document upload comes with A4)                       |
+| A4. GCS uploads: ✅ listing photos, floor plan images · next: application documents | ✅ B4. Landlord review actions (document upload comes with A4)                       |
 | A5. Map page (Leaflet, vendored) + JSON endpoint + haversine and price filters      | ✅ B5. Accept offer with a transaction and `FOR UPDATE`; auto-close the rest; expiry |
 | A6. Seeded demo listings (`seed:demo`) + saved listings                             | ✅ B6 part 1. In-app notifications · part 2: student subleases (after A3)            |

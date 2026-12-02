@@ -12,6 +12,7 @@ import * as groups from '../controllers/groups.controller.js';
 import * as props from '../controllers/properties.controller.js';
 import * as listings from '../controllers/listings.controller.js';
 import * as photos from '../controllers/photos.controller.js';
+import * as floorPlanImages from '../controllers/floorPlanImages.controller.js';
 import * as admin from '../controllers/admin.controller.js';
 import * as notifications from '../controllers/notifications.controller.js';
 import { requireActiveAccount, requireRole } from '../middleware/auth.js';
@@ -153,6 +154,22 @@ router.post(
   validate(floorPlanSchema, { view: props.editFloorPlanInvalid }),
   props.updateFloorPlan,
 );
+
+// Floor plan images (A4). The owner sets, replaces, or removes one image per floor
+// plan; the owner, admins, and students who may see the unit's listing can load it.
+// Upload order: landlord? → valid id → their floor plan? → under the upload limit? →
+// only then read the file.
+router.post(
+  '/floor-plans/:id/image',
+  landlord,
+  id,
+  floorPlanImages.checkCanSet,
+  uploadLimit, // shares the 30-per-hour limit with photos
+  receiveImageUpload('image'),
+  floorPlanImages.create,
+);
+router.post('/floor-plans/:id/image/delete', landlord, id, floorPlanImages.remove);
+router.get('/floor-plans/:id/image', id, floorPlanImages.show);
 
 // Listings (A3). A listing advertises one unit and goes draft → submitted →
 // approved (or returned with a comment, or rejected) → archived. The rules are in

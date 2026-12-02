@@ -18,6 +18,7 @@
  */
 import { Storage } from '@google-cloud/storage';
 import { config } from '../config/env.js';
+import { HttpError } from '../utils/httpError.js';
 
 /**
  * @typedef {object} FileStore
@@ -90,4 +91,20 @@ export function createDefaultStorage() {
   if (config.GCS_BUCKET && !config.isTest) return createGcsStorage(config.GCS_BUCKET);
   if (config.isProduction) return null;
   return createMemoryStorage();
+}
+
+/**
+ * The error for a server with no file store (503).
+ * @param {string} what  what is turned off, e.g. "Photo uploads"
+ */
+export const uploadsDisabled = (what) =>
+  new HttpError(503, 'UPLOADS_DISABLED', `${what} are turned off on this server.`);
+
+/** Remove a stored file that nothing points to any more. A failure is logged, not thrown. */
+export async function removeQuietly(storage, key) {
+  try {
+    await storage?.remove(key);
+  } catch (err) {
+    console.error(`Could not remove the stored file ${key}:`, err.message);
+  }
 }
