@@ -1,10 +1,12 @@
 /**
  * Rate limits: brute-force protection for login and registration, and cost
  * protection for AI lease summaries.
- * NOTE: every counter here is in memory per Cloud Run instance (see README "Known limitations").
+ * NOTE: the express-rate-limit counters here are in memory per Cloud Run instance (see README
+ * "Known limitations"). The site-wide daily AI cap is the exception: it is counted from the database.
  */
 import { rateLimit } from 'express-rate-limit';
 import { config } from '../config/env.js';
+import { prisma } from '../db/prisma.js';
 import { HttpError } from '../utils/httpError.js';
 
 export const authRateLimit = rateLimit({
@@ -49,7 +51,7 @@ export const LEASE_SUMMARIES_PER_IP_PER_HOUR = 10;
 export const LEASE_SUMMARIES_PER_DAY = 50;
 
 /**
- * Shared settings for the three lease limiters. Each is mounted BEFORE the upload
+ * Shared settings for the two in-memory lease limiters. Each is mounted BEFORE the upload
  * middleware, so an over-limit request is refused before multer reads up to 5 MB
  * into memory. Only uploads that pass the PDF check stay counted (requirePdf sets
  * req.leaseCounted): a missing, too-large, or non-PDF file, or a request refused by
@@ -72,24 +74,22 @@ function leaseLimiter({ windowMs, limit, keyGenerator, message }) {
 }
 
 /**
- * The AI lease summary limits, checked in this order:
+ * The in-memory AI lease summary limits, checked in this order:
  *   1. per student: 5 per hour, counted by USER id, so students sharing campus Wi-Fi
  *      don't use up each other's limit;
  *   2. per IP: 10 per hour, so one person with many accounts is still slowed down
- *      (student emails aren't verified yet);
- *   3. site-wide: 50 per day across all users, a hard ceiling on what the AI can cost.
- *      The day is a 24-hour window that starts with the first summary, not midnight.
+ *      (student emails aren't verified yet).
+ * The third limit, 50 per day for the whole site, is `leaseDailyCap` below (database).
  * createApp() makes one set per app (tests can pass smaller limits); read them through
  * `leaseSummaryLimit` below.
- * NOTE: the counters are in memory per Cloud Run instance (README "Known limitations"),
+ * NOTE: these counters are in memory per Cloud Run instance (README "Known limitations"),
  * so with N instances the real ceilings are N times higher.
- * @param {{ perUser?: number, perIp?: number, perDay?: number }} [limits]
- * @returns {Function[]} the three middleware, in order
+ * @param {{ perUser?: number, perIp?: number }} [limits]
+ * @returns {Function[]} the two middleware, in order
  */
 export function createLeaseSummaryLimiters({
   perUser = LEASE_SUMMARIES_PER_HOUR,
   perIp = LEASE_SUMMARIES_PER_IP_PER_HOUR,
-  perDay = LEASE_SUMMARIES_PER_DAY,
 } = {}) {
   const HOUR = 60 * 60 * 1000;
   return [
@@ -105,25 +105,42 @@ export function createLeaseSummaryLimiters({
       message:
         'Too many lease summaries from your network in the last hour. Please try again later.',
     }),
-    leaseLimiter({
-      windowMs: 24 * HOUR,
-      limit: perDay,
-      keyGenerator: () => 'site',
-      message:
-        "Stable has reached today's limit for AI lease summaries. Please try again tomorrow, " +
-        'or enter your costs by hand in the cost calculator.',
-    }),
   ];
 }
 
-/** Route middleware that runs this app's own lease limiters in order (see createApp). */
+/** Route middleware that runs this app's own in-memory lease limiters in order (see createApp). */
 export function leaseSummaryLimit(req, res, next) {
-  const [perUser, perIp, perDay] = req.app.locals.leaseSummaryLimiters;
+  const [perUser, perIp] = req.app.locals.leaseSummaryLimiters;
   perUser(req, res, (err) => {
     if (err) return next(err);
-    perIp(req, res, (err2) => {
-      if (err2) return next(err2);
-      perDay(req, res, next);
-    });
+    perIp(req, res, next);
   });
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Site-wide daily cap on AI lease summaries: a hard ceiling on what the AI can cost.
+ * Counted from the database (lease_summaries rows saved in the last 24 hours), not in
+ * memory, so it survives restarts and deploys and all Cloud Run instances share one
+ * total. Runs after the per-student and per-IP limits and before the file is read.
+ * The limit is `req.app.locals.leaseDailyLimit` (createApp; 50 unless a test passes less).
+ * Only saved summaries count: an upload whose AI reply was rejected isn't saved, so it
+ * doesn't count here (the per-student and per-IP limits still count it).
+ * Not atomic: a few uploads arriving at the same moment can each see 49 and all go
+ * through, so the cap can be passed by a handful. That's fine for a cost ceiling.
+ */
+export async function leaseDailyCap(req, res, next) {
+  const limit = req.app.locals.leaseDailyLimit ?? LEASE_SUMMARIES_PER_DAY;
+  const since = new Date(Date.now() - DAY_MS);
+  const count = await prisma.leaseSummary.count({ where: { createdAt: { gte: since } } });
+  if (count >= limit) {
+    throw new HttpError(
+      429,
+      'RATE_LIMITED',
+      "Stable has reached today's limit for AI lease summaries. Please try again tomorrow, " +
+        'or enter your costs by hand in the cost calculator.',
+    );
+  }
+  next();
 }

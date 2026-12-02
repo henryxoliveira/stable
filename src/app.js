@@ -17,7 +17,7 @@ import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import publicRoutes from './routes/public.routes.js';
 import protectedRoutes from './routes/protected.routes.js';
 import { createDefaultAiClient } from './services/leaseAi.service.js';
-import { createLeaseSummaryLimiters } from './middleware/rateLimit.js';
+import { LEASE_SUMMARIES_PER_DAY, createLeaseSummaryLimiters } from './middleware/rateLimit.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -36,6 +36,8 @@ export function createApp({ aiClient = createDefaultAiClient(), leaseLimits } = 
   // Per-app (not per-module) so each test app starts with a fresh rate-limit counter.
   app.locals.aiClient = aiClient;
   app.locals.leaseSummaryLimiters = createLeaseSummaryLimiters(leaseLimits);
+  // The daily cap is counted in the database, so only its limit lives on the app.
+  app.locals.leaseDailyLimit = leaseLimits?.perDay ?? LEASE_SUMMARIES_PER_DAY;
 
   // Cloud Run sits behind Google's HTTPS proxy; trust it so secure cookies
   // and req.ip (used by the rate limiter) work correctly.

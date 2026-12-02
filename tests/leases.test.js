@@ -587,6 +587,37 @@ describe('rate limit', () => {
     expect(blocked.body.error.message).toMatch(/today's limit/);
     expect(ai.calls).toHaveLength(3);
   });
+
+  it('the daily cap is counted from the database, so a fresh app (a restart) still enforces it', async () => {
+    // 50 summaries saved in the last 24 hours by someone else, as if before a restart.
+    const owner = await createUser({ email: 'old@scu.edu', role: 'STUDENT' });
+    const recent = new Date(Date.now() - 60 * 60 * 1000); // an hour ago
+    await prisma.leaseSummary.createMany({
+      data: Array.from({ length: LEASE_SUMMARIES_PER_DAY }, (_, i) => ({
+        userId: owner.id,
+        originalFilename: `lease-${i}.pdf`,
+        terms: {},
+        flaggedClauses: [],
+        model: 'test',
+        createdAt: recent,
+      })),
+    });
+
+    // A fresh app has empty in-memory counters, so only the database can refuse this.
+    const { ai, agent } = setup();
+    const amy = await student(agent, 'amy@scu.edu');
+    const blocked = await upload(amy);
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error).toMatchObject({ code: 'RATE_LIMITED' });
+    expect(blocked.body.error.message).toMatch(/today's limit/);
+    expect(ai.calls).toHaveLength(0);
+
+    // Summaries older than 24 hours don't count: age them and Amy can upload.
+    await prisma.leaseSummary.updateMany({
+      data: { createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) },
+    });
+    expect((await upload(amy)).status).toBe(201);
+  });
 });
 
 describe('AI turned off (no ANTHROPIC_API_KEY)', () => {

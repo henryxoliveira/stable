@@ -1210,7 +1210,7 @@ fix, and recorded the rest as accepted risks below.
 
 | #   | Finding (in plain English)                                                                                                         | Severity | What we did                                                                                                                                                                               | Status         |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| 1   | Anyone can make many fake `@scu.edu` student accounts (emails aren't verified), each with its own AI limit, and run up the AI bill | Medium   | Added two more AI limits: 10 summaries per IP address per hour and 50 per day for the whole site, on top of 5 per student per hour. Email verification is not built (see accepted risks). | Fixed (partly) |
+| 1   | Anyone can make many fake `@scu.edu` student accounts (emails aren't verified), each with its own AI limit, and run up the AI bill | Medium   | Added two AI limits on top of 5 per student per hour: 10 per IP per hour, and 50 per day for the entire site (counted from the database). No email verification yet (see accepted risks). | Fixed (partly) |
 | 2   | Login was only limited per IP address, so password guesses spread over many machines weren't slowed down                           | Medium   | Added a second limit: 5 failed logins per email per 15 minutes. Unknown emails are limited the same way, so it doesn't reveal who has an account.                                         | Fixed          |
 | 3   | A session that keeps being used never expires, so a stolen cookie could work forever                                               | Low      | Sessions now end 30 days after login, even if they are in use                                                                                                                             | Fixed          |
 | 4   | Production logs held whole error objects, which can include values from database queries (such as emails)                          | Low      | Production logs now keep only the error's name, code, message, and route; database (Prisma) errors leave out the message too                                                              | Fixed          |
@@ -1221,7 +1221,10 @@ fix, and recorded the rest as accepted risks below.
 
 The fixes are in commit `c4f0710` on the `final/security-and-readme` branch, with tests (rows 203–214 in
 [Test scenarios](#test-scenarios-and-results)). They go live with the next deploy after that
-branch's pull request is merged.
+branch's pull request is merged. In review on PR #26, Henrique pointed out that the 50-per-day cap (#1) was first
+counted in memory, so it reset whenever Cloud Run restarted an instance and each instance had its own 50. It is now
+counted from the database (saved lease summaries in the last 24 hours), so it survives restarts and deploys and
+all instances share one total.
 
 ### What we accepted, and why
 
@@ -1247,7 +1250,7 @@ register per IP, plus 5 failed logins per email. Secrets: only in env vars or Se
 For the AI lease summary: uploads stay in memory (5 MB, real-PDF check), the lease is sent to the AI as data with
 an instruction to ignore instructions inside it, every AI answer is re-checked with zod before saving, AI output
 is always shown escaped, and summaries are limited to 5 per student and 10 per IP address per hour, and 50 per
-day for the whole site.
+day for the whole site (the daily cap is counted from the database, so restarts don't reset it).
 
 Inviting someone gives the same response whether or not they have an account, but it takes slightly longer when
 they do (one extra database insert for their notification). Someone timing many invites could guess who is
@@ -1273,9 +1276,10 @@ and will revisit if a patched 6.x is released.
 ## Known limitations
 
 - Prototype only: no connection to SCU's real housing systems, and listings are team-seeded demo data.
-- Rate-limit counters (login, register, and the AI lease limits) are kept in memory in each Cloud Run instance.
-  They reset on every deploy, and with several instances running, the real limits are that many times higher.
-  A shared store (Postgres or Redis) would fix this.
+- Rate-limit counters (login, register, and the per-student and per-IP AI lease limits) are kept in memory in each
+  Cloud Run instance. They reset on every deploy, and with several instances running, the real limits are that many
+  times higher. A shared store (Postgres or Redis) would fix this. The 50-per-day AI cap is the exception: it is
+  counted from the database, so it survives restarts and is shared by all instances.
 - Registration reveals whether an email is already registered (409). That's acceptable for a prototype; a production
   system would send a verification email instead.
 - **No email verification or password reset yet.** Ownership of the `@scu.edu` address is not checked, so someone
@@ -1324,8 +1328,10 @@ and will revisit if a patched 6.x is released.
   an estimate, and nothing from the AI is saved into an estimate automatically.
 - The tests prove that the lease is sent as data and that the AI's answer is treated as data, using a fake AI.
   They can't prove how the real model behaves with every tricky document.
-- The lease summary limits (5 per student and 10 per IP per hour, 50 per day site-wide) are counted in memory
-  per Cloud Run instance, like the login limits, so with several instances the real ceilings are higher.
+- The per-student and per-IP lease summary limits (5 and 10 per hour) are counted in memory per Cloud Run
+  instance, like the login limits, so with several instances the real ceilings are higher. The site-wide cap of
+  50 per day is counted from the database (summaries saved in the last 24 hours), so it survives restarts and
+  deploys. It counts only saved summaries, and a few uploads arriving at the same moment can pass it by a handful.
 - Login is also limited to 5 failed attempts per email per 15 minutes. Someone who knows a student's email can
   use this to lock that account out for 15 minutes.
 - Sessions end 30 days after login even if they are in use. When this rule was deployed, sessions without a
