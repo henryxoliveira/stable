@@ -18,7 +18,7 @@ import publicRoutes from './routes/public.routes.js';
 import protectedRoutes from './routes/protected.routes.js';
 import { createDefaultAiClient } from './services/leaseAi.service.js';
 import { createDefaultStorage } from './services/storage.service.js';
-import { createLeaseSummaryLimiter } from './middleware/rateLimit.js';
+import { createLeaseSummaryLimiter, createUploadLimiter } from './middleware/rateLimit.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -43,6 +43,7 @@ export function createApp({
   app.locals.aiClient = aiClient;
   app.locals.storage = storage;
   app.locals.leaseSummaryLimiter = createLeaseSummaryLimiter();
+  app.locals.uploadLimiter = createUploadLimiter();
 
   // Cloud Run sits behind Google's HTTPS proxy; trust it so secure cookies
   // and req.ip (used by the rate limiter) work correctly.

@@ -205,6 +205,38 @@ describe('filters', () => {
   });
 });
 
+describe('listings without a map location (review fix)', () => {
+  it('a distance filter says how many listings it left out for having no map location', async () => {
+    const { lena, sam } = await cast();
+    await place(lena.user.id, 'Near', { at: NEAR, rentCents: 100000 });
+    await place(lena.user.id, 'Nowhere', { rentCents: 200000 });
+    await place(lena.user.id, 'Nowhere pricey', { rentCents: 900000 });
+
+    const api = (await sam.get('/api/listings?maxMiles=5')).body;
+    expect(api.listings.map((l) => l.title)).toEqual(['Near']);
+    expect(api.withoutLocation).toBe(2);
+    const page = (await sam.get('/listings?maxMiles=5')).text;
+    expect(page).toContain(
+      '2 listings have no map location, so the distance filter leaves them out.',
+    );
+
+    // Only the ones that match the other filters are counted.
+    expect((await sam.get('/api/listings?maxMiles=5&maxRent=1000')).body.withoutLocation).toBe(1);
+    expect((await sam.get('/listings?maxMiles=5&maxRent=1000')).text).toContain(
+      '1 listing has no map location, so the distance filter leaves it out.',
+    );
+    // Without a distance filter nothing is left out, and nothing is said.
+    expect((await sam.get('/api/listings')).body.withoutLocation).toBe(0);
+    expect((await sam.get('/listings')).text).not.toContain('no map location, so');
+  });
+
+  it("the landlord's property form explains what a map location is for", async () => {
+    const { lena } = await cast();
+    const form = (await lena.get('/properties/new')).text;
+    expect(form).toContain('Add a map location so students can find this place on the map');
+  });
+});
+
 describe('the filter form', () => {
   it('shows what is filled in, a count, and a way to clear', async () => {
     const { lena, sam } = await cast();
