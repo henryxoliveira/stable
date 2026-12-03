@@ -30,3 +30,6 @@ tmp/
 
 # Claude Code personal settings (the shared .claude/settings.json IS tracked)
 .claude/settings.local.json
+
+# Local-only LLM context (never commit)
+/md/
