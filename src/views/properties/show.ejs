@@ -52,6 +52,9 @@
       <% } %>
     </article>
   <% }) %>
-  <% if (isOwner) { %><p><a class="btn" href="/properties/<%= property.id %>/units/new">Add a unit</a></p><% } %>
+  <% if (isOwner) { %>
+    <p><a class="btn" href="/properties/<%= property.id %>/units/new">Add a unit</a></p>
+    <p class="muted">Photos go on the listing. Create one under <a href="/listings">Listings</a> once the unit is added.</p>
+  <% } %>
 </section>
 <%- include('../partials/footer') %>

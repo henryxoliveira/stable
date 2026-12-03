@@ -13,6 +13,9 @@ export const MAX_AMOUNT_CENTS = 100_000_00;
  * optionally "." and 1–2 digits of cents.
  *   ok: 2400  2400.5  2400.50  2,400  $2,400.50  0
  *   no: 24,00  -5  1.2.3  .50  2400.505 (that one gets its own "at most 2 digits" message)
+ *
+ * src/public/js/cost-preview.js mirrors this pattern for the live preview:
+ * change both together.
  */
 const AMOUNT_PATTERN = /^\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/;
 

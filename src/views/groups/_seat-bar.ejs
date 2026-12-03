@@ -1,0 +1,9 @@
+<%#
+  A seat bar: members in ink, pending invites in amber, the rest empty.
+  The widths are SVG attributes (not inline styles), counted in seats.
+  Needs: members, pending, maxSeats. Optional: large (a taller bar).
+%>
+<svg class="seat-bar<%= locals.large ? ' seat-bar-lg' : '' %>" viewBox="0 0 <%= maxSeats %> 1" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+  <rect class="seat-members" x="0" y="0" width="<%= Math.min(members, maxSeats) %>" height="1"/>
+  <rect class="seat-pending" x="<%= Math.min(members, maxSeats) %>" y="0" width="<%= Math.max(0, Math.min(pending, maxSeats - members)) %>" height="1"/>
+</svg>

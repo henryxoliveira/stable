@@ -99,7 +99,7 @@
           <label for="archive-comment">Reason (optional, the landlord sees it)</label>
           <input id="archive-comment" name="comment" type="text" maxlength="500">
         <% } %>
-        <button type="submit" class="btn secondary"><%= move('archive').label %></button>
+        <button type="submit" class="btn secondary danger"><%= move('archive').label %></button>
       </form>
     <% } %>
   </section>
@@ -132,12 +132,12 @@
 
 <section class="card">
   <h2>Monthly cost</h2>
-  <table class="breakdown">
+  <div class="table-wrap"><table class="breakdown">
     <tr><th scope="row">Rent</th><td><%= formatCents(unit.rentCents) %></td></tr>
     <tr><th scope="row">Utilities</th><td><%= formatCents(unit.utilitiesCents) %></td></tr>
     <tr><th scope="row">Parking</th><td><%= formatCents(unit.parkingCents) %></td></tr>
     <tr class="total"><th scope="row">Total for the whole unit</th><td><%= formatCents(costs.monthlyTotalCents) %></td></tr>
-  </table>
+  </table></div>
   <% if (costs.people > 1) { %>
     <p class="result">With <%= costs.people %> people sharing, that is at most
       <strong><%= formatCents(costs.perPersonCents) %></strong> each per month.</p>

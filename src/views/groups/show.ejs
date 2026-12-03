@@ -1,113 +1,185 @@
 <%- include('../partials/header', { title: detail.group.name }) %>
 <% const { group, viewer, members, pendingInvites, events } = detail; %>
 <% const isOwner = viewer.role === 'owner'; %>
-<p><a href="<%= viewer.role === 'admin' ? '/dashboard/admin' : '/groups' %>">← Back</a></p>
-<h1><%= group.name %> <span class="muted">· <%= termLabel(group.term) %></span></h1>
-<p>
-  Owner: <%= group.owner.email %> ·
-  <%= detail.seatsUsed %> / <%= detail.maxSeats %> seats ·
-  <% if (group.status === 'DISBANDED') { %><span class="badge">disbanded</span>
-  <% } else if (detail.ready) { %><span class="badge ready">ready</span>
-  <% } else { %><span class="badge">not ready</span><% } %>
-</p>
+<% const isAdmin = viewer.role === 'admin'; %>
+<% const disbanded = group.status === 'DISBANDED'; %>
+<% const waitingOn = detail.pendingInviteCount; %>
+<%
+  /** "Nov 24, 5:38 PM" in Pacific time. */
+  const pacific = (date) => new Date(date).toLocaleString('en-US', {
+    timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+%>
+<div class="page-stack page-stack-tight">
+  <a class="back-link" href="<%= isAdmin ? '/dashboard/admin' : '/groups' %>">← <%= isAdmin ? 'Admin dashboard' : 'All groups' %></a>
 
-<% if (errors._form) { %><p class="alert" role="alert"><%= errors._form %></p><% } %>
+  <div class="detail-head">
+    <div>
+      <h1><%= group.name %></h1>
+      <p class="detail-meta"><%= termLabel(group.term) %> · Owner: <%= group.owner.email %> ·
+        <%= detail.seatsUsed %> / <%= detail.maxSeats %> seats</p>
+    </div>
+    <% if (disbanded) { %><span class="badge badge-lg">Disbanded</span>
+    <% } else if (detail.ready) { %><span class="badge badge-lg ready">Ready</span>
+    <% } else { %><span class="badge badge-lg waiting">Not ready</span><% } %>
+  </div>
 
-<% if (viewer.role === 'invitee') { %>
-  <section class="card">
-    <p>You've been invited to join this group.</p>
-    <form method="post" action="/invites/<%= viewer.inviteId %>/accept" class="inline">
-      <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-      <button type="submit" class="btn small">Accept</button>
-    </form>
-    <form method="post" action="/invites/<%= viewer.inviteId %>/decline" class="inline">
-      <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-      <button type="submit" class="btn small secondary">Decline</button>
-    </form>
-  </section>
-<% } %>
+  <% if (errors._form) { %><p class="alert" role="alert"><%= errors._form %></p><% } %>
 
-<section class="card">
-  <h2>Members (<%= members.length %>)</h2>
-  <ul class="rows">
-    <% members.forEach((m) => { %>
-      <li><span><%= m.email %> <% if (m.isOwner) { %><span class="badge">owner</span><% } %></span></li>
-    <% }) %>
-  </ul>
-</section>
+  <% if (!disbanded && detail.ready) { %>
+    <section class="next-banner" aria-label="Next step">
+      <div>
+        <p class="next-kicker">NEXT STEP</p>
+        <p class="next-text"><%= isAdmin ? 'This group is ready to apply.' : 'Your group is ready. Find a place that fits ' + members.length + '.' %></p>
+      </div>
+      <% if (currentUser.role === 'STUDENT') { %>
+        <div class="next-actions">
+          <a class="pill-accent" href="/listings">Browse listings</a>
+          <a class="pill-light" href="/map">Map</a>
+        </div>
+      <% } %>
+    </section>
+  <% } else if (!disbanded && waitingOn > 0) { %>
+    <section class="wait-banner" aria-label="Next step">
+      <p class="wait-kicker">WAITING ON <%= waitingOn %> <%= waitingOn === 1 ? 'INVITE' : 'INVITES' %></p>
+      <p class="wait-text">
+        <% if (pendingInvites.length > 0) { %>
+          <%= pendingInvites.map((p) => p.email).join(', ') %> <%= pendingInvites.length === 1 ? "hasn't" : "haven't" %> answered yet.
+        <% } else { %>
+          <%= waitingOn === 1 ? "One invitation hasn't" : waitingOn + " invitations haven't" %> been answered yet.
+        <% } %>
+        The group can apply to listings once nobody is still invited.</p>
+    </section>
+  <% } %>
 
-<% if (viewer.role !== 'invitee') { %>
-  <section class="card">
-    <h2>Pending invitations (<%= pendingInvites.length %>)</h2>
-    <% if (pendingInvites.length === 0) { %><p class="muted">None.</p><% } %>
-    <ul class="rows">
-      <% pendingInvites.forEach((p) => { %>
-        <li>
-          <span><%= p.email %></span>
-          <% if (isOwner) { %>
-            <form method="post" action="/groups/<%= group.id %>/invites/<%= p.id %>/cancel" class="inline">
-              <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-              <button type="submit" class="link">Cancel</button>
-            </form>
+  <% if (viewer.role === 'invitee') { %>
+    <div class="invite-banner">
+      <div class="invite-info">
+        <span class="invite-icon"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="#17302A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg></span>
+        <div>
+          <p class="invite-kicker">YOU'RE INVITED</p>
+          <p class="invite-group">You've been invited to join this group.</p>
+        </div>
+      </div>
+      <div class="invite-actions">
+        <form method="post" action="/invites/<%= viewer.inviteId %>/accept" class="inline">
+          <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+          <button type="submit" class="btn">Accept</button>
+        </form>
+        <form method="post" action="/invites/<%= viewer.inviteId %>/decline" class="inline">
+          <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+          <button type="submit" class="btn secondary">Decline</button>
+        </form>
+      </div>
+    </div>
+  <% } %>
+
+  <div class="detail-columns">
+    <div class="detail-main">
+      <section class="card">
+        <h2>Members (<%= members.length %>)</h2>
+        <ul class="people">
+          <% members.forEach((m) => { %>
+            <li>
+              <span class="avatar avatar-sm" aria-hidden="true"><%- include('../partials/initials', { email: m.email }) %></span>
+              <span class="people-name"><%= m.email %><%= m.userId === currentUser.id ? ' (you)' : '' %></span>
+              <% if (m.isOwner) { %><span class="badge">Owner</span><% } %>
+            </li>
+          <% }) %>
+        </ul>
+      </section>
+
+      <% if (viewer.role !== 'invitee') { %>
+        <section class="card card-stack">
+          <h2>Pending invitations (<%= pendingInvites.length %>)</h2>
+          <% if (pendingInvites.length === 0) { %>
+            <p class="muted">None. Nobody is waiting to join.</p>
+          <% } else { %>
+            <ul class="people people-pending">
+              <% pendingInvites.forEach((p) => { %>
+                <li>
+                  <span class="avatar avatar-sm avatar-empty" aria-hidden="true"></span>
+                  <span class="people-name"><%= p.email %></span>
+                  <% if (isOwner) { %>
+                    <form method="post" action="/groups/<%= group.id %>/invites/<%= p.id %>/cancel" class="inline">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+                      <button type="submit" class="link link-danger">Cancel</button>
+                    </form>
+                  <% } %>
+                </li>
+              <% }) %>
+            </ul>
           <% } %>
-        </li>
-      <% }) %>
-    </ul>
 
-    <% if (isOwner) { %>
-      <form method="post" action="/groups/<%= group.id %>/invites" novalidate>
-        <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-        <label for="email">Invite by email</label>
-        <input id="email" name="email" type="email" placeholder="name@scu.edu" required value="<%= values.email || '' %>">
-        <%- include('../partials/field-error', { field: 'email' }) %>
-        <button type="submit" class="btn">Send invitation</button>
-      </form>
-      <p class="muted">The person sees the invitation when they log in (or after they register with this email).</p>
-    <% } %>
-  </section>
-<% } %>
+          <% if (isOwner) { %>
+            <form method="post" action="/groups/<%= group.id %>/invites" class="inline-form" novalidate>
+              <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+              <div class="field field-wide">
+                <label for="email">Invite by email</label>
+                <input id="email" name="email" type="email" placeholder="name@scu.edu" required value="<%= values.email || '' %>">
+                <%- include('../partials/field-error', { field: 'email' }) %>
+              </div>
+              <button type="submit" class="btn">Send invitation</button>
+            </form>
+            <p class="muted small-print">The person sees the invitation when they log in, or right after they register with this email. While anyone is invited, the group isn't ready.</p>
+          <% } %>
+        </section>
 
-<% if (isOwner && members.length > 1) { %>
-  <section class="card">
-    <h2>Transfer ownership</h2>
-    <form method="post" action="/groups/<%= group.id %>/transfer">
-      <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-      <label for="newOwnerId">New owner</label>
-      <select id="newOwnerId" name="newOwnerId">
-        <% members.filter((m) => !m.isOwner).forEach((m) => { %>
-          <option value="<%= m.userId %>"><%= m.email %></option>
-        <% }) %>
-      </select>
-      <%- include('../partials/field-error', { field: 'newOwnerId' }) %>
-      <button type="submit" class="btn">Transfer</button>
-    </form>
-  </section>
-<% } %>
+        <section class="card">
+          <h2>History</h2>
+          <ol class="timeline">
+            <% events.forEach((e) => { %>
+              <li>
+                <time datetime="<%= e.createdAt.toISOString() %>"><%= pacific(e.createdAt) %></time>
+                <span><%= e.summary %></span>
+              </li>
+            <% }) %>
+          </ol>
+          <p class="muted small-print">Oldest first. Times shown in Pacific time.</p>
+        </section>
+      <% } %>
+    </div>
 
-<% if (viewer.role === 'owner' || viewer.role === 'member') { %>
-  <section class="card">
-    <h2>Leave group</h2>
-    <% if (isOwner && members.length > 1) { %>
-      <p class="muted">Transfer ownership to another member before you leave.</p>
-    <% } else if (isOwner) { %>
-      <p class="muted">You're the only member, so leaving disbands the group and cancels pending invitations.</p>
-    <% } %>
-    <form method="post" action="/groups/<%= group.id %>/leave">
-      <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-      <button type="submit" class="btn secondary">Leave group</button>
-    </form>
-  </section>
-<% } %>
+    <aside class="detail-side">
+      <section class="card">
+        <h2>Seats</h2>
+        <%- include('_seat-bar', { members: detail.memberCount, pending: waitingOn, maxSeats: detail.maxSeats, large: true }) %>
+        <p class="seat-summary"><%= detail.memberCount %> <%= detail.memberCount === 1 ? 'member' : 'members' %> ·
+          <%= waitingOn %> invited · <%= Math.max(0, detail.maxSeats - detail.seatsUsed) %> open</p>
+      </section>
 
-<% if (viewer.role !== 'invitee') { %>
-  <section class="card">
-    <h2>History</h2>
-    <ol class="history">
-      <% events.forEach((e) => { %>
-        <li><time datetime="<%= e.createdAt.toISOString() %>"><%= e.createdAt.toISOString().slice(0, 16).replace('T', ' ') %> UTC</time>
-          · <%= e.summary %></li>
-      <% }) %>
-    </ol>
-  </section>
-<% } %>
+      <% if (isOwner && members.length > 1) { %>
+        <section class="card">
+          <h2>Transfer ownership</h2>
+          <form method="post" action="/groups/<%= group.id %>/transfer">
+            <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+            <label for="newOwnerId">New owner</label>
+            <select id="newOwnerId" name="newOwnerId">
+              <% members.filter((m) => !m.isOwner).forEach((m) => { %>
+                <option value="<%= m.userId %>"><%= m.email %></option>
+              <% }) %>
+            </select>
+            <%- include('../partials/field-error', { field: 'newOwnerId' }) %>
+            <button type="submit" class="btn secondary">Transfer</button>
+          </form>
+        </section>
+      <% } %>
+
+      <% if (viewer.role === 'owner' || viewer.role === 'member') { %>
+        <section class="card">
+          <h2>Leave group</h2>
+          <% if (isOwner && members.length > 1) { %>
+            <p class="muted">Transfer ownership to another member before you leave.</p>
+          <% } else if (isOwner) { %>
+            <p class="muted">You're the only member, so leaving disbands the group and cancels pending invitations.</p>
+          <% } %>
+          <form method="post" action="/groups/<%= group.id %>/leave">
+            <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+            <button type="submit" class="btn secondary danger">Leave group</button>
+          </form>
+        </section>
+      <% } %>
+    </aside>
+  </div>
+</div>
 <%- include('../partials/footer') %>

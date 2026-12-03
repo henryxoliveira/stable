@@ -1,15 +1,51 @@
 <%- include('../partials/header', { title: 'Landlord dashboard' }) %>
-<h1>Landlord dashboard</h1>
-<% if (currentUser.status === 'PENDING') { %>
-  <p class="alert">Your account is <strong>pending approval</strong> by a Stable admin. You can set up
-    properties and draft listings, but you can't submit a listing until an admin approves your account.</p>
-<% } %>
-<p><a class="btn" href="/properties">Properties, units, and floor plans</a>
-  <a class="btn" href="/listings">Listings</a></p>
-<p class="muted">Add a property and its units first. Then create a listing for each unit and submit it;
-  students see it once a Stable admin approves it.</p>
-<p>Coming soon:</p>
-<ul class="todo">
-  <li>Photos and floor plan images</li>
-</ul>
+<%
+  /** The three steps from a new property to a listing students can see. */
+  const STEPS = [
+    { title: 'Add a property', text: 'Add the building and its units: beds, rent, utilities and parking.', link: { label: 'Properties', href: '/properties' } },
+    { title: 'Create a listing', text: 'Write a listing for each unit and add photos. Photos go on the listing, not the property.', link: { label: 'Listings', href: '/listings' } },
+    { title: 'Submit for review', text: 'A Stable admin checks it. Once approved, students can browse it, see it on the map, and apply as a group.', link: { label: 'Listings', href: '/listings' } },
+  ];
+%>
+<div class="page-stack page-stack-tight">
+  <div class="page-intro">
+    <h1>Landlord dashboard</h1>
+    <p class="lead">How your places get in front of SCU students.</p>
+  </div>
+
+  <% if (currentUser.status === 'PENDING') { %>
+    <p class="alert">Your account is <strong>pending approval</strong> by a Stable admin. You can set up
+      properties and draft listings, but you can't submit a listing until an admin approves your account.</p>
+  <% } %>
+
+  <section class="card" aria-labelledby="steps-title">
+    <h2 id="steps-title" class="visually-hidden">Three steps to a live listing</h2>
+    <ol class="steps">
+      <% STEPS.forEach((step, i) => { %>
+        <li class="step">
+          <span class="progress-bar" aria-hidden="true"></span>
+          <div class="step-head">
+            <span class="step-num" aria-hidden="true"><%= i + 1 %></span>
+            <h3><span class="visually-hidden">Step <%= i + 1 %>: </span><%= step.title %></h3>
+          </div>
+          <p class="step-text"><%= step.text %></p>
+          <a class="step-link" href="<%= step.link.href %>"><%= step.link.label %> <span aria-hidden="true">→</span></a>
+        </li>
+      <% }) %>
+    </ol>
+  </section>
+
+  <div class="dash-cards">
+    <a class="dash-card" href="/properties">
+      <h2>Properties, units, and floor plans</h2>
+      <p>Your buildings, their units, and floor plan images.</p>
+      <span class="dash-card-open">Open <span aria-hidden="true">→</span></span>
+    </a>
+    <a class="dash-card" href="/listings">
+      <h2>Listings</h2>
+      <p>Drafts, listings in review, approved and archived, plus the applications for each unit.</p>
+      <span class="dash-card-open">Open <span aria-hidden="true">→</span></span>
+    </a>
+  </div>
+</div>
 <%- include('../partials/footer') %>

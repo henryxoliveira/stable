@@ -1,15 +1,15 @@
 <%- include('../partials/header', { title: 'Admin dashboard' }) %>
 <h1>Stable admin</h1>
-<p><a class="btn" href="/admin/accounts">Accounts</a>
+<p class="btn-row"><a class="btn" href="/admin/accounts">Accounts</a>
   <% if (pendingLandlords > 0) { %>
-    <span class="badge"><%= pendingLandlords %> <%= pendingLandlords === 1 ? 'landlord' : 'landlords' %> waiting for approval</span>
+    <span class="badge pending"><%= pendingLandlords %> <%= pendingLandlords === 1 ? 'landlord' : 'landlords' %> waiting for approval</span>
   <% } else { %>
     <span class="muted">No landlords waiting for approval.</span>
   <% } %>
 </p>
-<p><a class="btn" href="/admin/listings">Review listings</a>
+<p class="btn-row"><a class="btn" href="/admin/listings">Review listings</a>
   <% if (waitingListings > 0) { %>
-    <span class="badge"><%= waitingListings %> <%= waitingListings === 1 ? 'listing' : 'listings' %> waiting for review</span>
+    <span class="badge pending"><%= waitingListings %> <%= waitingListings === 1 ? 'listing' : 'listings' %> waiting for review</span>
   <% } else { %>
     <span class="muted">No listings waiting for review.</span>
   <% } %>

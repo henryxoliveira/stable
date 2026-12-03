@@ -1379,7 +1379,7 @@ checked by hand on the live site: data and logins survive redeploys.
 | 279 | Live site: a logged-in session across the same four revisions                                                                 | student (live)         | still logged in after every deploy; no new login needed (sessions are in Postgres)                                                  | ✅ pass (manual, Nov 30)    |
 | 280 | Production migrations before a deploy                                                                                         | operator               | applied with `prisma migrate deploy` (new migrations only; nothing reset or dropped)                                                | ✅ pass (manual)            |
 
-Latest run (local, 2026-11-30): **591 tests, 27 files, all passing.**
+The full suite (28 test files) runs in GitHub CI (`.github/workflows/ci.yml`, against Postgres 16) on every pull request and push; `lint-and-test` is a required check, so a pull request merges only when the whole suite passes.
 
 ## Security review
 

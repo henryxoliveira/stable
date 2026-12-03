@@ -1,16 +1,123 @@
 <%- include('../partials/header', { title: 'My applications' }) %>
-<h1>My group's applications</h1>
-<% if (applications.length === 0) { %>
-  <section class="card"><p class="muted">Your groups haven't applied anywhere yet.</p></section>
-<% } %>
-<% applications.forEach((application) => { %>
-  <section class="card">
-    <h2><a href="/applications/<%= application.id %>"><%= application.unit.propertyName %>, <%= application.unit.label %></a>
-      <span class="badge"><%= application.statusLabel %></span></h2>
-    <p class="muted"><%= application.group.name %> · <%= termLabel(application.group.term) %>
-      <% if (application.status === 'OFFERED') { %> · offer open until <%= formatPacific(application.offerExpiresAt) %><% } %></p>
-    <%- include('_actions', { application }) %>
-    <%- include('_history', { application }) %>
+<%
+  /** Does the group have something to do (an offer to answer, or documents to send)? */
+  const needsGroup = (a) => a.viewer.moves.some((m) => m.slug === 'accept' || m.slug === 'send-documents');
+  const todo = applications.filter(needsGroup);
+
+  /*
+   * The progress strip: Applied → Under review → Offer → Accepted. Documents
+   * requested counts as step 1 (still at "Applied"). Final states that end
+   * without a lease show no strip, only the status chip.
+   */
+  const STEP_OF = { SUBMITTED: 0, DOCS_REQUESTED: 0, UNDER_REVIEW: 1, OFFERED: 2, ACCEPTED: 3 };
+  const STEPS = [
+    { label: 'Applied', statuses: [] }, // dated by the application itself
+    { label: 'Under review', statuses: ['UNDER_REVIEW'] },
+    { label: 'Offer', statuses: ['OFFERED'] },
+    { label: 'Accepted', statuses: ['ACCEPTED'] },
+  ];
+  /** "Nov 25" in Pacific time. */
+  const shortDate = (date) => new Date(date).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' });
+  /** When the application last entered one of these states (from its history), or null. */
+  const enteredAt = (a, statuses) => {
+    const e = a.events.filter((ev) => statuses.includes(ev.toStatus)).at(-1);
+    return e ? e.createdAt : null;
+  };
+  /** The short note under the current step. */
+  const currentNote = (a) => ({
+    SUBMITTED: 'Waiting on the landlord',
+    DOCS_REQUESTED: 'Documents requested',
+    UNDER_REVIEW: 'Landlord reviewing',
+    OFFERED: a.offerExpiresAt ? 'Open until ' + shortDate(a.offerExpiresAt) : 'Offer made',
+  })[a.status];
+  /**
+   * While documents are requested: the landlord's request (the latest "Documents
+   * requested" comment). Any other status shows no box; the History list has every comment.
+   */
+  const docsRequest = (a) => a.status !== 'DOCS_REQUESTED' ? null
+    : a.events.filter((e) => e.toStatus === 'DOCS_REQUESTED' && e.comment).at(-1) || null;
+%>
+<div class="page-stack page-stack-tight">
+  <div class="page-intro">
+    <h1>My group's applications</h1>
+    <p class="lead">Every place your groups applied to, newest first. Anyone in the group can take the next step.</p>
+  </div>
+
+  <% if (todo.length > 0) { %>
+    <section class="todo-box" aria-labelledby="todo">
+      <h2 id="todo">NEEDS YOUR GROUP (<%= todo.length %>)</h2>
+      <ul>
+        <% todo.forEach((a) => { %>
+          <% const offer = a.viewer.moves.some((m) => m.slug === 'accept'); %>
+          <li>
+            <span class="todo-text"><%= a.unit.propertyName %>, <%= a.unit.label %> ·
+              <%= offer ? 'offer open until ' + formatPacific(a.offerExpiresAt) : 'the landlord asked for documents' %></span>
+            <a class="<%= offer ? 'pill-accent' : 'pill-light' %>" href="#app-<%= a.id %>"><%= offer ? 'Review offer' : 'Send documents' %></a>
+          </li>
+        <% }) %>
+      </ul>
+    </section>
+  <% } %>
+
+  <% if (applications.length === 0) { %>
+    <div class="empty-box"><p>Your groups haven't applied anywhere yet.</p></div>
+  <% } %>
+
+  <% applications.forEach((application) => { %>
+    <% const yourMove = needsGroup(application); %>
+    <% const step = STEP_OF[application.status]; %>
+    <% const note = docsRequest(application); %>
+    <article id="app-<%= application.id %>" class="app-card<%= yourMove ? ' app-card-action' : '' %>">
+      <div class="app-card-head">
+        <div>
+          <h2><a href="/applications/<%= application.id %>"><%= application.unit.propertyName %>, <%= application.unit.label %></a></h2>
+          <p class="app-card-city"><%= application.unit.city %></p>
+        </div>
+        <div class="app-card-chips">
+          <% if (yourMove) { %><span class="badge badge-lg badge-move">Your move</span><% } %>
+          <span class="badge badge-lg status-<%= application.status.toLowerCase() %>"><%= application.statusLabel %></span>
+        </div>
+      </div>
+      <p class="app-card-meta"><%= application.group.name %> · <%= termLabel(application.group.term) %>
+        <% if (application.status === 'OFFERED') { %> · offer open until <strong><%= formatPacific(application.offerExpiresAt) %></strong><% } %></p>
+
+      <% if (step !== undefined) { %>
+        <ol class="progress" aria-label="Progress">
+          <% STEPS.forEach((s, i) => { %>
+            <% const state = i < step || (i === 3 && step === 3) ? 'done' : i === step ? 'current' : 'todo'; %>
+            <% const when = state !== 'done' ? null : i === 0 ? application.createdAt : enteredAt(application, s.statuses); %>
+            <li class="progress-step is-<%= state %>"<%= state === 'current' ? ' aria-current="step"' : '' %>>
+              <span class="progress-bar" aria-hidden="true"></span>
+              <span class="progress-label"><%= s.label %></span>
+              <span class="progress-note"><%= state === 'current' ? currentNote(application) : when ? shortDate(when) : '' %></span>
+            </li>
+          <% }) %>
+        </ol>
+      <% } %>
+
+      <% if (note) { %>
+        <p class="soft-box">The landlord asked: “<%= note.comment %>”</p>
+      <% } %>
+
+      <%- include('_actions', { application }) %>
+
+      <details class="app-history">
+        <summary>History (<%= application.events.length %>)</summary>
+        <%- include('_history', { application }) %>
+      </details>
+      <a class="app-open" href="/applications/<%= application.id %>">Open this application →</a>
+    </article>
+  <% }) %>
+
+  <section class="more-band">
+    <div>
+      <h2>Looking for more places?</h2>
+      <p>Only approved listings from approved landlords show up.</p>
+    </div>
+    <div class="more-actions">
+      <a class="pill-dark" href="/listings">Browse listings</a>
+      <a class="pill-outline" href="/map">Map</a>
+    </div>
   </section>
-<% }) %>
+</div>
 <%- include('../partials/footer') %>

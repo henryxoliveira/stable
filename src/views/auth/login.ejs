@@ -1,19 +1,72 @@
-<%- include('../partials/header', { title: 'Log in' }) %>
-<section class="card narrow">
-  <h1>Log in</h1>
-  <% if (errors._form) { %><p class="alert" role="alert"><%= errors._form %></p><% } %>
-  <form method="post" action="/login" novalidate>
-    <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email" autocomplete="username" required value="<%= values.email || '' %>">
-    <%- include('../partials/field-error', { field: 'email' }) %>
+<%- include('../partials/header', { title: 'Log in', mainClass: 'landing' }) %>
+<%#
+  The landing page: logged-out visitors are sent here. The login form keeps its
+  fields, action and CSRF input. The #build section works without JavaScript (the
+  finished house and all four stages, stacked); house.js turns it into the
+  scroll-built house unless the visitor prefers reduced motion.
+%>
+<%
+  const STAGES = [
+    { kicker: 'FOUNDATION', title: 'Form your group.', body: 'Invite roommates by school email, one group per term. Your group is ready when nobody is still invited.' },
+    { kicker: 'WALLS', title: 'Apply as one.', body: 'Browse approved listings near campus or on the map, save the ones you like, and apply together.' },
+    { kicker: 'ROOF', title: 'Know what everyone pays.', body: 'Upload your lease and the AI pulls out rent, deposit and fees, then flags unusual clauses. Split it fairly and compare places.' },
+    { kicker: 'KEYS', title: "Accept, and it's yours.", body: 'Follow each application from documents to review to offer. One click accepts for the whole group, and the place is yours.' },
+  ];
+  // Every stage on the landing page offers the same two buttons.
+  const GO = [
+    { label: 'Get started', href: '/register', primary: true },
+    { label: 'Log in', href: '/login' },
+  ];
+  STAGES.forEach((s) => { s.buttons = GO; });
+%>
+<section id="top" class="hero">
+  <div class="hero-copy">
+    <p class="kicker">Off-campus housing for SCU roommate groups</p>
+    <h1 class="hero-title">Find a place.<br>Together.</h1>
+    <p class="hero-sub">Form your group, see what everyone really pays, apply as one, and track every step until you have the keys.</p>
+    <ul class="chips">
+      <li class="chip">@scu.edu students only</li>
+      <li class="chip">Approved landlords</li>
+      <li class="chip">AI lease summary</li>
+    </ul>
+    <p class="scroll-hint">
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="#B4501F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+      <a href="#build">Scroll to watch your place get built.</a>
+    </p>
+  </div>
 
-    <label for="password">Password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required>
-    <%- include('../partials/field-error', { field: 'password' }) %>
+  <section class="card hero-login" id="login" aria-labelledby="login-title">
+    <h2 id="login-title">Log in</h2>
+    <% if (errors._form) { %><p class="alert" role="alert"><%= errors._form %></p><% } %>
+    <form method="post" action="/login" novalidate>
+      <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="username" required value="<%= values.email || '' %>">
+      <%- include('../partials/field-error', { field: 'email' }) %>
 
-    <button type="submit" class="btn">Log in</button>
-  </form>
-  <p class="muted">New here? <a href="/register">Create an account</a>.</p>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <%- include('../partials/field-error', { field: 'password' }) %>
+
+      <button type="submit" class="btn btn-block">Log in</button>
+    </form>
+    <p class="muted">New here? <a href="/register">Create an account</a>.</p>
+  </section>
 </section>
+
+<%- include('../partials/build-house', { stages: STAGES }) %>
+
+<section id="landlords" class="cta-band">
+  <div class="cta-inner">
+    <div>
+      <h2>Ready to find your place?</h2>
+      <p>Students sign up with an @scu.edu email. Landlords register too, and a Stable admin approves them before their listings go live.</p>
+    </div>
+    <div class="cta-actions">
+      <a class="pill-accent" href="/register">Start your group</a>
+      <a class="pill-light" href="/register">I'm a landlord</a>
+    </div>
+  </div>
+</section>
+<script src="/js/house.js?v=20261202" defer></script>
 <%- include('../partials/footer') %>

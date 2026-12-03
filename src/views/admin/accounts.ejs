@@ -24,7 +24,7 @@
               <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
               <label class="visually-hidden" for="reason-<%= landlord.id %>">Reason (optional)</label>
               <input id="reason-<%= landlord.id %>" name="reason" type="text" maxlength="500" placeholder="Reason (optional)">
-              <button type="submit" class="btn small secondary">Reject</button>
+              <button type="submit" class="btn small secondary danger">Reject</button>
             </form>
           </span>
         </li>
