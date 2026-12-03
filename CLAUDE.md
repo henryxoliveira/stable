@@ -5,7 +5,7 @@ compare, and apply as roommate groups for on- and off-campus housing. Landlords 
 and review applications, and Stable admins approve landlords and listings. It is **not**
 connected to real SCU systems. Listing data is seeded by the team (never scraped). Never use SCU
 logos or Bronco marks. The palette (ink `#17302A`, orange accent `#E0703F`, page `#F6F2EC`, cards `#FFFDF9`; Space Grotesk 700
-headings and Inter body text from Google Fonts) and the icon (two overlapping roofs) are original. The design
+headings and Inter body text, self-hosted in `src/public/vendor/fonts/`) and the icon (two overlapping roofs) are original. The design
 tokens live at the top of `src/public/css/styles.css`; keep text contrast at 4.5:1 or better.
 
 The README is the only project documentation and gets graded. Keep it accurate.

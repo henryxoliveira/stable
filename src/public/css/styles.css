@@ -2,6 +2,29 @@
  * Stable design system. Original palette and icon, not SCU branding.
  * Every text/background pair below meets WCAG AA (4.5:1 or better).
  */
+
+/*
+ * Self-hosted fonts (no Google Fonts request). Latin variable files from the
+ * @fontsource-variable/inter and @fontsource-variable/space-grotesk npm
+ * packages, SIL Open Font License 1.1: see src/public/vendor/fonts/*-LICENSE.txt.
+ * One variable file per family covers the whole weight range below.
+ */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/vendor/fonts/inter-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 500 700;
+  font-display: swap;
+  src: url('/vendor/fonts/space-grotesk-latin-wght-normal.woff2') format('woff2');
+}
+
 :root {
   --page: #f6f2ec;
   --card: #fffdf9;

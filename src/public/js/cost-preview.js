@@ -22,7 +22,9 @@
   if (!form || !card) return;
 
   const MAX_AMOUNT_CENTS = 100000_00;
+  // Mirrors MAX_GROUP_SEATS in src/config/limits.js: change both together.
   const MAX_PEOPLE = 16;
+  // Mirrors AMOUNT_PATTERN in src/utils/money.js: change both together.
   const AMOUNT_PATTERN = /^\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/;
 
   const field = (name) => form.elements.namedItem(name);
