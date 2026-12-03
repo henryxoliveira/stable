@@ -2525,3 +2525,115 @@ h1.hero-title-sm {
     padding-bottom: 24px;
   }
 }
+
+/* ---------- Landlord dashboard (dashboard/landlord.ejs) ---------- */
+/* Three numbered steps, styled like the applications progress strip. */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.step .progress-bar {
+  background: var(--ink);
+}
+.step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+.step-num {
+  display: inline-flex;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #0e1f1b;
+  font-family: var(--font-head);
+  font-weight: 700;
+  font-size: 15px;
+}
+.step h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.step-text {
+  margin: 0;
+  color: var(--done-ink);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.step-link {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 6px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .steps {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+}
+
+/* Two big clickable cards. */
+.dash-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 20px;
+}
+.dash-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: var(--pad-card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  color: var(--ink);
+  text-decoration: none;
+}
+.dash-card:hover {
+  border-color: var(--input-border);
+  color: var(--ink);
+}
+.dash-card h2 {
+  margin: 0;
+  font-size: 24px;
+}
+.dash-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.dash-card-open {
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--link);
+  font-size: 15px;
+  font-weight: 600;
+}
+.dash-card:hover .dash-card-open {
+  color: var(--link-hover);
+  text-decoration: underline;
+}
+@media (max-width: 480px) {
+  .dash-card {
+    padding: 20px;
+  }
+}
