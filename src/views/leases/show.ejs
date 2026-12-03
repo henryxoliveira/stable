@@ -15,7 +15,7 @@
 
 <section class="card">
   <h2>Key terms</h2>
-  <table class="breakdown">
+  <div class="table-wrap"><table class="breakdown">
     <tr><th scope="row">Monthly rent</th><td><%= money(t.monthlyRentCents, 'Monthly rent') %></td></tr>
     <tr><th scope="row">Security deposit</th><td><%= money(t.securityDepositCents, 'Security deposit') %></td></tr>
     <tr><th scope="row">Lease starts</th><td><%= t.leaseStart || missing('Lease start date') %></td></tr>
@@ -23,7 +23,7 @@
     <tr><th scope="row">Utilities</th><td><%= item(t.utilities, 'Utilities') %></td></tr>
     <tr><th scope="row">Parking</th><td><%= item(t.parking, 'Parking') %></td></tr>
     <tr><th scope="row">Subletting</th><td><%= t.subletting.allowed ? subletLabel[t.subletting.allowed] : COULDNT %></td></tr>
-  </table>
+  </table></div>
   <% for (const note of [t.utilities.notes, t.parking.notes, t.subletting.notes].filter(Boolean)) { %>
     <p class="muted"><%= note %></p>
   <% } %>
@@ -59,7 +59,7 @@
 <section class="card">
   <form method="post" action="/leases/<%= summary.id %>/delete">
     <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-    <button type="submit" class="btn secondary">Delete this summary</button>
+    <button type="submit" class="btn secondary danger">Delete this summary</button>
   </form>
 </section>
 <%- include('../partials/footer') %>

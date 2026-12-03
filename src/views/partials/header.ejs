@@ -1,27 +1,98 @@
-<!doctype html>
+<%
+  /*
+   * The tabs in the top bar depend on the role. nav.js marks the current one
+   * (aria-current="page"), because the CSP forbids inline scripts.
+   * A page can pass `mainClass` to replace the default `container` layout
+   * (the landing page uses full-width sections).
+   */
+  const NAV_TABS = {
+    STUDENT: [
+      { href: '/listings', label: 'Browse listings' },
+      { href: '/map', label: 'Map' },
+      { href: '/saved', label: 'Saved' },
+      { href: '/groups', label: 'Roommate groups' },
+      { href: '/costs', label: 'Cost calculator' },
+      { href: '/applications', label: 'My applications' },
+      { href: '/leases', label: 'Lease summary (AI)' },
+    ],
+    LANDLORD: [
+      { href: '/properties', label: 'Properties' },
+      { href: '/listings', label: 'Listings' },
+    ],
+    ADMIN: [
+      { href: '/dashboard/admin', label: 'Dashboard' },
+      { href: '/admin/accounts', label: 'Accounts' },
+      { href: '/admin/listings', label: 'Review listings' },
+      { href: '/listings', label: 'All listings' },
+      { href: '/properties', label: 'Properties' },
+    ],
+  };
+  const user = locals.currentUser;
+  const tabs = user ? NAV_TABS[user.role] || [] : [];
+  const unread = locals.unreadCount || 0;
+%><!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title><%= typeof title !== 'undefined' ? title + ' · Stable' : 'Stable' %></title>
   <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
+  <link rel="stylesheet" href="/css/styles.css?v=20261202">
+  <script src="/js/nav.js?v=20261202" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/"><img src="/img/logo.svg" alt="" width="28" height="28"> Stable</a>
-    <nav>
-      <% if (locals.currentUser) { %>
-        <a href="/notifications">Notifications<% if (locals.unreadCount) { %> <span class="badge unread" aria-label="<%= unreadCount %> unread"><%= unreadCount %></span><% } %></a>
-        <span class="muted"><%= currentUser.email %> (<%= currentUser.role.toLowerCase() %>)</span>
-        <form method="post" action="/logout" class="inline">
-          <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-          <button type="submit" class="link">Log out</button>
-        </form>
+  <header class="topbar<%= user ? '' : ' topbar-public' %><%= tabs.length > 5 ? ' topbar-many' : '' %>">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Stable home">
+        <svg class="brand-mark" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <path d="M3 15 L12 7 L21 15" fill="none" stroke="#17302A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M11 17 L20 9 L29 17" fill="none" stroke="#E0703F" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M8 17 V26 H24 V19" fill="none" stroke="#17302A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="brand-name">STABLE<span class="brand-dot" aria-hidden="true">.</span></span>
+      </a>
+
+      <% if (user) { %>
+        <nav class="tabs" aria-label="Main">
+          <% tabs.forEach((tab) => { %>
+            <a href="<%= tab.href %>"><%= tab.label %></a>
+          <% }) %>
+        </nav>
+
+        <div class="user-area">
+          <a class="bell" href="/notifications" aria-label="<%= unread > 0 ? 'Notifications, ' + unread + ' unread' : 'Notifications' %>">
+            <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9"/>
+              <path d="M10 20a2 2 0 0 0 4 0"/>
+            </svg>
+            <span class="visually-hidden">Notifications</span>
+            <% if (unread > 0) { %><span class="badge unread" aria-label="<%= unread %> unread"><%= unread %></span><% } %>
+          </a>
+          <div class="who-wrap">
+            <span class="avatar" aria-hidden="true" title="<%= user.email %> · <%= user.role.charAt(0) + user.role.slice(1).toLowerCase() %>"><%- include('initials', { email: user.email }) %></span>
+            <span class="who">
+              <span class="who-email"><%= user.email %></span>
+              <span class="who-role"><%= user.role.toLowerCase() %></span>
+            </span>
+          </div>
+          <form method="post" action="/logout" class="inline">
+            <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+            <button type="submit" class="logout">Log out</button>
+          </form>
+        </div>
       <% } else { %>
-        <a href="/login">Log in</a>
-        <a href="/register">Register</a>
+        <nav class="tabs tabs-public" aria-label="Main">
+          <a href="/login#build">How it works</a>
+          <a href="/login#landlords">For landlords</a>
+        </nav>
+        <div class="public-actions">
+          <a class="public-login" href="/login">Log in</a>
+          <a class="pill-dark" href="/register">Get started</a>
+        </div>
       <% } %>
-    </nav>
+    </div>
   </header>
-  <main class="container">
+  <main class="<%= locals.mainClass || 'container' %>">

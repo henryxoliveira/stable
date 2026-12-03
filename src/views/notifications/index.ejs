@@ -9,7 +9,7 @@
     <% if (unread > 0) { %>
       <form method="post" action="/notifications/read-all">
         <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
-        <button type="submit">Mark all as read (<%= unread %>)</button>
+        <button type="submit" class="btn small secondary">Mark all as read (<%= unread %>)</button>
       </form>
     <% } %>
     <ul class="rows notifications">

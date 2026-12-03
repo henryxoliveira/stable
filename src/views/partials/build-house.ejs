@@ -1,0 +1,42 @@
+<%#
+  The scroll-built house (#build), shared by the landing page and the student
+  dashboard. house.js (loaded by the page) animates it; without JavaScript, or
+  with reduced motion, it shows the finished house and all four stages stacked.
+
+  Needs: stages, an array of 4 (foundation, walls, roof, keys), each
+    { kicker, title, body, buttons: [{ label, href, primary }] }
+  where primary: true is the dark pill and anything else the outline pill.
+  Optional: label (the section's aria-label), variant (an extra class, e.g. 'build-app' for
+  pages whose header doesn't stick, so the house sticks to the very top).
+%>
+<section id="build" class="build<%= locals.variant ? ' ' + variant : '' %>" aria-label="<%= locals.label || 'How Stable works, step by step' %>">
+  <div class="build-stick">
+    <div class="build-stage">
+      <svg class="house" width="440" height="380" viewBox="0 0 300 260" role="img" aria-label="A finished house: foundation, walls, roof and keys">
+        <g class="house-part" data-part="0"><rect x="40" y="222" width="220" height="16" rx="3" fill="#17302A"/><rect x="40" y="214" width="220" height="6" rx="2" fill="#E0703F"/></g>
+        <g class="house-part" data-part="1"><path d="M64 214 V118 H236 V214" stroke="#17302A" stroke-width="6" fill="none" stroke-linejoin="round"/><rect x="88" y="140" width="34" height="30" rx="3" fill="none" stroke="#17302A" stroke-width="4"/><rect x="178" y="140" width="34" height="30" rx="3" fill="none" stroke="#17302A" stroke-width="4"/></g>
+        <g class="house-part" data-part="2"><path d="M46 126 L150 46 L254 126" stroke="#E0703F" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M196 82 V58 H216 V98" stroke="#17302A" stroke-width="5" fill="none"/></g>
+        <g class="house-part" data-part="3"><rect x="134" y="166" width="32" height="48" rx="3" fill="#E0703F"/><circle cx="160" cy="192" r="2.5" fill="#17302A"/><circle cx="252" cy="60" r="11" stroke="#17302A" stroke-width="4.5" fill="#F6F2EC"/><path d="M263 60 H290 M281 60 V70 M273 60 V67" stroke="#17302A" stroke-width="4.5" stroke-linecap="round"/></g>
+      </svg>
+    </div>
+
+    <div class="build-steps">
+      <% stages.forEach((s) => { %>
+        <div class="build-step">
+          <p class="build-kicker"><%= s.kicker %></p>
+          <h2><%= s.title %></h2>
+          <p class="build-body"><%= s.body %></p>
+          <div class="build-actions">
+            <% s.buttons.forEach((b) => { %>
+            <a class="<%= b.primary ? 'pill-dark' : 'pill-outline' %>" href="<%= b.href %>"><%= b.label %></a>
+            <% }) %>
+          </div>
+        </div>
+      <% }) %>
+    </div>
+
+    <ol class="build-progress" aria-hidden="true">
+      <% stages.forEach(() => { %><li></li><% }) %>
+    </ol>
+  </div>
+</section>

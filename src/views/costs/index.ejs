@@ -1,81 +1,157 @@
 <%- include('../partials/header', { title: 'Cost calculator' }) %>
-<h1>Cost calculator</h1>
-<p class="muted">Enter what a place costs each month. Stable splits it between your roommates, down to
-  the cent, and can compare it with living on campus. Your estimates are private to you.</p>
+<%
+  /** "FALL-2026" → "Fall 2026" (the option's value keeps the raw term). */
+  const termText = (term) => {
+    const [season, year] = String(term).split('-');
+    return season ? season[0] + season.slice(1).toLowerCase() + (year ? ' ' + year : '') : term;
+  };
+%>
+<div class="page-stack page-stack-tight">
+  <div class="page-head">
+    <div class="page-intro">
+      <h1>Cost calculator</h1>
+      <p class="lead">Enter what a place costs each month. Stable splits it between your roommates, down to
+        the cent, and can compare it with living on campus. Your estimates are private to you.</p>
+    </div>
+    <a class="pill-outline" href="/costs/compare">Compare estimates</a>
+  </div>
 
-<p><a href="/costs/compare">Compare estimates</a> · <a href="/leases">Lease summary (AI)</a></p>
-
-<% if (errors._form) { %><p class="alert" role="alert"><%= errors._form %></p><% } %>
-<% if (locals.fromLease) { %>
-  <p class="alert" role="status">Filled in from your lease summary (<%= fromLease.originalFilename %>).
-    Check every number before saving. Blank fields weren't stated in the lease.</p>
-<% } %>
-
-<section class="card">
-  <h2>My estimates</h2>
-  <% if (estimates.length === 0) { %>
-    <p class="muted">No estimates yet. Make one below.</p>
+  <% if (errors._form) { %><p class="alert" role="alert"><%= errors._form %></p><% } %>
+  <% if (locals.fromLease) { %>
+    <p class="ok-box" role="status"><strong>Filled in from your lease summary (<%= fromLease.originalFilename %>).</strong>
+      Check every number before saving. Blank fields weren't stated in the lease.</p>
   <% } else { %>
-    <ul class="rows">
-      <% estimates.forEach((e) => { %>
-        <li>
-          <span><a href="/costs/<%= e.id %>"><%= e.name %></a> · <%= e.people %> <%= e.people === 1 ? 'person' : 'people' %></span>
-          <span><%= formatCents(e.result.monthlyTotalCents) %>/month ·
-            up to <%= formatCents(e.result.maxMonthlyShareCents) %> each</span>
-        </li>
-      <% }) %>
-    </ul>
+    <section class="lease-callout" aria-label="Lease upload">
+      <div class="invite-info">
+        <span class="invite-icon"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="#17302A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>
+        <div>
+          <p class="lease-callout-title">Have the lease? Let the AI fill this in.</p>
+          <p class="lease-callout-text">Upload the PDF and Stable pulls out rent, fees and unusual clauses, then sends the numbers here.</p>
+        </div>
+      </div>
+      <a class="pill-dark" href="/leases">Lease summary (AI)</a>
+    </section>
   <% } %>
-</section>
 
-<section class="card">
-  <h2>New estimate</h2>
-  <p class="muted">Type dollar amounts like 1250, 1250.50, or $1,250.50. Use 0 if there is no cost.</p>
-  <form method="post" action="/costs" novalidate>
-    <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+  <div class="detail-columns">
+    <form method="post" action="/costs" class="card estimate-form" data-cost-form novalidate>
+      <input type="hidden" name="_csrf" value="<%= csrfToken() %>">
+      <div>
+        <h2>New estimate</h2>
+        <p class="muted">Type dollar amounts like 1250, 1250.50, or $1,250.50. Use 0 if there is no cost.</p>
+      </div>
 
-    <label for="name">Name for this estimate</label>
-    <input id="name" name="name" type="text" maxlength="60" placeholder="e.g. 4-bedroom on Franklin St" required value="<%= values.name || '' %>">
-    <%- include('../partials/field-error', { field: 'name' }) %>
+      <div class="field">
+        <label for="name">Name for this estimate</label>
+        <input id="name" name="name" type="text" maxlength="60" placeholder="e.g. 4-bedroom on Franklin St" required value="<%= values.name || '' %>">
+        <%- include('../partials/field-error', { field: 'name' }) %>
+      </div>
 
-    <label for="rent">Monthly rent (whole unit)</label>
-    <input id="rent" name="rent" type="text" inputmode="decimal" required value="<%= values.rent || '' %>">
-    <%- include('../partials/field-error', { field: 'rent' }) %>
+      <fieldset class="form-section">
+        <legend>MONTHLY COSTS, WHOLE UNIT</legend>
+        <div class="form-grid form-grid-3">
+          <div class="field">
+            <label for="rent">Rent</label>
+            <span class="money-input"><span class="money-prefix" aria-hidden="true">$</span><input id="rent" name="rent" type="text" inputmode="decimal" required value="<%= values.rent || '' %>"></span>
+            <%- include('../partials/field-error', { field: 'rent' }) %>
+          </div>
+          <div class="field">
+            <label for="utilities">Utilities</label>
+            <span class="money-input"><span class="money-prefix" aria-hidden="true">$</span><input id="utilities" name="utilities" type="text" inputmode="decimal" aria-describedby="utilities-hint" required value="<%= values.utilities || '' %>"></span>
+            <span class="field-hint" id="utilities-hint">Power, water, internet</span>
+            <%- include('../partials/field-error', { field: 'utilities' }) %>
+          </div>
+          <div class="field">
+            <label for="parking">Parking</label>
+            <span class="money-input"><span class="money-prefix" aria-hidden="true">$</span><input id="parking" name="parking" type="text" inputmode="decimal" required value="<%= values.parking || '' %>"></span>
+            <%- include('../partials/field-error', { field: 'parking' }) %>
+          </div>
+        </div>
+      </fieldset>
 
-    <label for="utilities">Monthly utilities (whole unit: power, water, internet)</label>
-    <input id="utilities" name="utilities" type="text" inputmode="decimal" required value="<%= values.utilities || '' %>">
-    <%- include('../partials/field-error', { field: 'utilities' }) %>
+      <fieldset class="form-section">
+        <legend>WHO'S SPLITTING IT</legend>
+        <div class="form-grid">
+          <div class="field">
+            <label for="groupId">Roommate group (optional)</label>
+            <select id="groupId" name="groupId">
+              <option value="">No group</option>
+              <% groups.forEach((g) => { %>
+                <option value="<%= g.id %>" data-members="<%= g.memberCount %>" <%= values.groupId === g.id ? 'selected' : '' %>><%= g.name %> · <%= termText(g.term) %> (<%= g.memberCount %> <%= g.memberCount === 1 ? 'member' : 'members' %>)</option>
+              <% }) %>
+            </select>
+            <%- include('../partials/field-error', { field: 'groupId' }) %>
+          </div>
+          <div class="field">
+            <label for="people">Number of people</label>
+            <input id="people" name="people" type="number" min="1" max="16" step="1" aria-describedby="people-hint" value="<%= values.people || '' %>">
+            <span class="field-hint" id="people-hint">Leave blank to use your group's size</span>
+            <%- include('../partials/field-error', { field: 'people' }) %>
+          </div>
+          <div class="field">
+            <label for="leaseMonths">Lease length in months</label>
+            <input id="leaseMonths" name="leaseMonths" type="number" min="1" max="24" step="1" value="<%= values.leaseMonths || '12' %>">
+            <%- include('../partials/field-error', { field: 'leaseMonths' }) %>
+          </div>
+        </div>
+      </fieldset>
 
-    <label for="parking">Monthly parking (whole unit)</label>
-    <input id="parking" name="parking" type="text" inputmode="decimal" required value="<%= values.parking || '' %>">
-    <%- include('../partials/field-error', { field: 'parking' }) %>
+      <fieldset class="form-section">
+        <legend>COMPARE WITH LIVING ON CAMPUS (OPTIONAL)</legend>
+        <div class="form-grid">
+          <div class="field">
+            <label for="onCampusQuarterly">SCU housing cost per person, per quarter</label>
+            <span class="money-input"><span class="money-prefix" aria-hidden="true">$</span><input id="onCampusQuarterly" name="onCampusQuarterly" type="text" inputmode="decimal" value="<%= values.onCampusQuarterly || '' %>"></span>
+            <%- include('../partials/field-error', { field: 'onCampusQuarterly' }) %>
+          </div>
+          <div class="field">
+            <label for="quarters">Quarters living on campus</label>
+            <input id="quarters" name="quarters" type="number" min="1" max="4" step="1" value="<%= values.quarters || '3' %>">
+            <%- include('../partials/field-error', { field: 'quarters' }) %>
+          </div>
+        </div>
+      </fieldset>
 
-    <label for="groupId">Roommate group (optional)</label>
-    <select id="groupId" name="groupId">
-      <option value="">No group</option>
-      <% groups.forEach((g) => { %>
-        <option value="<%= g.id %>" <%= values.groupId === g.id ? 'selected' : '' %>><%= g.name %> · <%= g.term %> (<%= g.memberCount %> <%= g.memberCount === 1 ? 'member' : 'members' %>)</option>
-      <% }) %>
-    </select>
-    <%- include('../partials/field-error', { field: 'groupId' }) %>
+      <button type="submit" class="btn btn-lg">Save estimate</button>
+    </form>
 
-    <label for="people">Number of people splitting the cost (leave blank to use your group's size)</label>
-    <input id="people" name="people" type="number" min="1" max="16" step="1" value="<%= values.people || '' %>">
-    <%- include('../partials/field-error', { field: 'people' }) %>
+    <aside class="detail-side costs-side">
+      <%# The live preview needs JavaScript (cost-preview.js), so it starts hidden. %>
+      <section class="preview-card" data-cost-preview aria-live="polite" hidden>
+        <p class="preview-kicker">PREVIEW</p>
+        <div class="preview-result" data-preview-result hidden>
+          <div>
+            <p class="preview-lead">Each person pays up to</p>
+            <p class="preview-big"><span data-out="share"></span><span class="preview-unit">/mo</span></p>
+          </div>
+          <dl class="preview-list">
+            <dt>Whole unit, per month</dt><dd data-out="total"></dd>
+            <dt>Split between</dt><dd data-out="people"></dd>
+            <dt>Per person, whole lease</dt><dd data-out="lease"></dd>
+          </dl>
+          <p class="preview-compare" data-out="compare" hidden></p>
+          <p class="preview-cents" data-out="cents"></p>
+        </div>
+        <p class="preview-empty" data-preview-empty>Fill in rent, utilities, parking and the number of people to see each person's share.</p>
+      </section>
 
-    <label for="leaseMonths">Lease length in months</label>
-    <input id="leaseMonths" name="leaseMonths" type="number" min="1" max="24" step="1" value="<%= values.leaseMonths || '12' %>">
-    <%- include('../partials/field-error', { field: 'leaseMonths' }) %>
-
-    <label for="onCampusQuarterly">SCU housing cost per person, per quarter (optional, for comparison)</label>
-    <input id="onCampusQuarterly" name="onCampusQuarterly" type="text" inputmode="decimal" value="<%= values.onCampusQuarterly || '' %>">
-    <%- include('../partials/field-error', { field: 'onCampusQuarterly' }) %>
-
-    <label for="quarters">Quarters living on campus</label>
-    <input id="quarters" name="quarters" type="number" min="1" max="4" step="1" value="<%= values.quarters || '3' %>">
-    <%- include('../partials/field-error', { field: 'quarters' }) %>
-
-    <button type="submit" class="btn">Save estimate</button>
-  </form>
-</section>
+      <section class="card estimates-card">
+        <h2>My estimates</h2>
+        <% if (estimates.length === 0) { %>
+          <p class="estimates-empty">No estimates yet. Make one on the left.</p>
+        <% } else { %>
+          <% estimates.forEach((e) => { %>
+            <a class="estimate-row" href="/costs/<%= e.id %>">
+              <span class="estimate-name"><%= e.name %></span>
+              <span class="estimate-facts"><%= e.people %> <%= e.people === 1 ? 'person' : 'people' %> ·
+                <%= formatCents(e.result.monthlyTotalCents) %>/month · up to <%= formatCents(e.result.maxMonthlyShareCents) %> each</span>
+            </a>
+          <% }) %>
+          <a class="estimates-compare" href="/costs/compare">Compare them side by side →</a>
+        <% } %>
+      </section>
+    </aside>
+  </div>
+</div>
+<script src="/js/cost-preview.js?v=20261202" defer></script>
 <%- include('../partials/footer') %>
